@@ -41,7 +41,7 @@ class User:
 
 def current_user(environ, typed_name=""):
     if config.AUTH_MODE != "entra":
-        return User((typed_name or "").strip(), ALL_ROLES)
+        return User((typed_name or "").strip(), ALL_ROLES + SERVICE_ROLES)
     name = environ.get("HTTP_X_MS_CLIENT_PRINCIPAL_NAME", "").strip()
     encoded = environ.get("HTTP_X_MS_CLIENT_PRINCIPAL", "")
     if not encoded:

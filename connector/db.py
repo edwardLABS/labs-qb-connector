@@ -117,10 +117,24 @@ def _fetch(sql, args=(), want="none"):
                 raise
 
 
+# Columns added after the first release, as (table, column, type). Added in place at startup.
+ADDED_COLUMNS = [
+    ("requests", "register_id", "BIGINT"),      # the customer the request ended up as
+    ("requests", "merged", "INTEGER NOT NULL DEFAULT 0"),  # 1 = matched to an existing customer
+    ("requests", "job_ref", "TEXT"),            # job number, when asked for from the job log
+    ("requests", "requested_via", "TEXT"),      # e.g. "app:<id>" when another app sent it
+]
+
+
 def init():
     serial = "BIGSERIAL PRIMARY KEY" if POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
     for statement in SCHEMA.format(serial=serial).split(";"):
         _fetch(statement)
+    for table, column, kind in ADDED_COLUMNS:
+        if POSTGRES:
+            _fetch(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {kind}")
+        elif column not in {r["name"] for r in rows(f"PRAGMA table_info({table})")}:
+            _fetch(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
 
 def rows(sql, args=()):

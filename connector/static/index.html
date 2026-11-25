@@ -235,16 +235,25 @@ $("reqForm").addEventListener("submit", async e => {
 
 async function loadPending() {
   const list = await call("/api/requests?status=pending");
+  // existing customers each request might really be, so an approver can use one instead
+  const matches = can("Approver") ? await Promise.all(list.map(r =>
+    call("/api/similar?name=" + encodeURIComponent(r.fields.display_name)).catch(() => []))) : [];
+  const existing = i => {
+    const seen = new Set(), out = [];
+    for (const m of matches[i] || []) if (!seen.has(m.customer_id)) { seen.add(m.customer_id); out.push(m); }
+    return out.length ? `<div class="muted" style="margin-top:6px">Or use existing: ${out.map(m =>
+      `<button class="ghost" data-req="${list[i].id}" data-act="use-existing" data-cust="${m.customer_id}" data-name="${esc(m.display_name)}">${esc(m.display_name)}</button>`).join(" ")}</div>` : "";
+  };
   $("pending").innerHTML = list.length ? `<tr><th>Customer</th><th>File</th><th>Details</th><th>Requested</th><th></th></tr>` +
-    list.map(r => `<tr>
-      <td><b>${esc(r.fields.display_name)}</b></td>
+    list.map((r, i) => `<tr>
+      <td><b>${esc(r.fields.display_name)}</b>${r.job_ref ? `<br><span class="muted">Job ${esc(r.job_ref)}</span>` : ""}</td>
       <td>${esc(r.company_label)}</td>
       <td class="muted">${esc([r.fields.email, r.fields.phone, r.fields.addr_line1, r.fields.city, r.fields.country, r.fields.currency, r.fields.notes].filter(Boolean).join(" · "))}</td>
-      <td class="muted">${esc(r.requested_by)}<br>${esc(when(r.requested_at))}</td>
+      <td class="muted">${esc(r.requested_by)}${r.requested_via ? " (job log)" : ""}<br>${esc(when(r.requested_at))}</td>
       <td>${can("Approver") ? `<div class="row" style="margin:0">
         <button data-req="${r.id}" data-act="approve">Approve</button>
         <button class="ghost" data-req="${r.id}" data-act="edit" data-name="${esc(r.fields.display_name)}">Edit name</button>
-        <button class="danger" data-req="${r.id}" data-act="reject">Reject</button></div>` : "Waiting for accounting"}</td>
+        <button class="danger" data-req="${r.id}" data-act="reject">Reject</button></div>${existing(i)}` : "Waiting for accounting"}</td>
     </tr>`).join("") : `<tr><td class="empty">Nothing waiting.</td></tr>`;
 }
 
@@ -259,6 +268,10 @@ $("pending").addEventListener("click", async e => {
     body.fields = { display_name: name }; action = "approve";
   }
   if (action === "reject") body.note = prompt("Reason (optional):") || "";
+  if (action === "use-existing") {
+    if (!confirm(`Close this request using the existing customer "${d.name}"? Nothing is created in QuickBooks.`)) return;
+    body.customer_id = Number(d.cust);
+  }
   e.target.disabled = true;
   try { await call(`/api/requests/${d.req}/${action}`, body); $("pendingMsg").innerHTML = ""; await refresh(); }
   catch (err) { $("pendingMsg").innerHTML = note("bad", err.message); e.target.disabled = false; }
@@ -272,6 +285,7 @@ const describe = e => {
     request_created: `Requested new customer "${d.name}"`,
     request_approved: `Approved "${d.name}" and created it in QuickBooks (ID ${d.qb_id})`,
     request_rejected: `Rejected "${d.name}"${d.note ? ": " + d.note : ""}`,
+    request_merged: `Used existing customer "${d.customer_name}" for request "${d.name}"`,
     customer_updated: `Updated customer ${d.qb_id}`,
     customer_deactivated: `Made customer ${d.qb_id} inactive`,
     customer_reactivated: `Reactivated customer ${d.qb_id}`,

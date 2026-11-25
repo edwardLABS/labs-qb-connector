@@ -162,7 +162,7 @@ def similar(name, limit=8):
     if len(loose) < 3:
         return []
     out = []
-    for r in db.rows("SELECT company, qb_id, display_name, active FROM qb_customers"):
+    for r in db.rows("SELECT company, qb_id, customer_id, display_name, active FROM qb_customers"):
         other = _loose_key(r["display_name"])
         score = difflib.SequenceMatcher(None, loose, other).ratio()
         if loose in other or other in loose:
@@ -171,7 +171,8 @@ def similar(name, limit=8):
         if exact or score >= 0.75:
             out.append({"company": r["company"],
                         "company_label": config.COMPANIES.get(r["company"], r["company"]),
-                        "qb_id": r["qb_id"], "display_name": r["display_name"],
+                        "qb_id": r["qb_id"], "customer_id": r["customer_id"],
+                        "display_name": r["display_name"],
                         "active": bool(r["active"]), "exact": exact, "score": round(score, 2)})
     out.sort(key=lambda m: (not m["exact"], -m["score"], m["display_name"].lower()))
     return out[:limit]
@@ -191,7 +192,7 @@ def _request_view(r):
     return r
 
 
-def create_request(company, fields, requested_by):
+def create_request(company, fields, requested_by, job_ref=None, via=None):
     _check_company(company)
     fields = _clean(fields)
     if not fields.get("display_name"):
@@ -207,11 +208,16 @@ def create_request(company, fields, requested_by):
     for r in db.rows("SELECT fields FROM requests WHERE company=? AND status='pending'", (company,)):
         if _strict_key(json.loads(r["fields"]).get("display_name")) == key:
             raise QBError("There is already a pending request for this customer.")
+    job_ref = (job_ref or "").strip()[:60] or None
     req_id = db.insert(
-        "INSERT INTO requests (company, fields, requested_by, requested_at) VALUES (?,?,?,?)",
-        (company, json.dumps(fields), requested_by.strip(), int(time.time())))
-    db.log("request_created", actor=requested_by, company=company,
-           detail={"request": req_id, "name": fields["display_name"]})
+        "INSERT INTO requests (company, fields, requested_by, requested_at, job_ref, requested_via)"
+        " VALUES (?,?,?,?,?,?)",
+        (company, json.dumps(fields), requested_by.strip(), int(time.time()), job_ref, via))
+    actor = f"{requested_by.strip()} via job log ({via})" if via else requested_by
+    detail = {"request": req_id, "name": fields["display_name"]}
+    if job_ref:
+        detail["job_ref"] = job_ref
+    db.log("request_created", actor=actor, company=company, detail=detail)
     return get_request(req_id)
 
 
@@ -248,12 +254,69 @@ def approve_request(req_id, approved_by, changes=None):
                           code=err.code)
         raise
     customer_id = _save_qb_customer(company, created)
-    db.run("UPDATE requests SET status='approved', fields=?, decided_by=?, decided_at=?, qb_id=?"
-           " WHERE id=?", (json.dumps(fields), approved_by.strip(), int(time.time()),
-                           str(created["Id"]), req_id))
+    db.run("UPDATE requests SET status='approved', fields=?, decided_by=?, decided_at=?, qb_id=?,"
+           " register_id=? WHERE id=?", (json.dumps(fields), approved_by.strip(), int(time.time()),
+                                         str(created["Id"]), customer_id, req_id))
     db.log("request_approved", actor=approved_by, company=company,
            detail={"request": req_id, "name": fields["display_name"], "qb_id": str(created["Id"])})
     return {"request": get_request(req_id), "customer_id": customer_id}
+
+
+def use_existing(req_id, decided_by, customer_id):
+    """Close a request by pointing it at a customer already in the register. Nothing is written
+    to QuickBooks."""
+    if not (decided_by or "").strip():
+        raise QBError("Enter your name to decide.")
+    req = get_request(req_id)
+    if req["status"] != "pending":
+        raise QBError(f"This request was already {req['status']}.")
+    try:
+        customer_id = int(customer_id)
+    except (TypeError, ValueError):
+        raise QBError("Choose the existing customer to use.")
+    customer = db.row("SELECT id, name FROM customers WHERE id=?", (customer_id,))
+    if not customer:
+        raise QBError("That customer is not in the register.")
+    db.run("UPDATE requests SET status='approved', merged=1, register_id=?, decided_by=?, decided_at=?"
+           " WHERE id=?", (customer_id, decided_by.strip(), int(time.time()), req_id))
+    db.log("request_merged", actor=decided_by, company=req["company"],
+           detail={"request": req_id, "name": req["fields"].get("display_name"),
+                   "customer_id": customer_id, "customer_name": customer["name"]})
+    return get_request(req_id)
+
+
+def find_duplicate(company, display_name):
+    """For callers that want to recover by themselves: what an identical name already matches.
+    Returns ("exists", register id, name), ("pending", request id, name) or None."""
+    _check_company(company)
+    key = _strict_key(display_name)
+    if not key:
+        return None
+    for r in db.rows("SELECT customer_id, display_name FROM qb_customers WHERE company=?", (company,)):
+        if _strict_key(r["display_name"]) == key:
+            return ("exists", r["customer_id"], r["display_name"])
+    for r in db.rows("SELECT id, fields FROM requests WHERE company=? AND status='pending'", (company,)):
+        name = json.loads(r["fields"]).get("display_name")
+        if _strict_key(name) == key:
+            return ("pending", r["id"], name)
+    return None
+
+
+def request_statuses(ids):
+    """Where each request stands, for the job log."""
+    found = {}
+    if ids:
+        marks = ",".join("?" * len(ids))
+        for r in db.rows(f"SELECT * FROM requests WHERE id IN ({marks})", tuple(ids)):
+            register_id = r["register_id"]
+            if r["status"] == "approved" and register_id is None and r["qb_id"]:  # approved before this column
+                q = db.row("SELECT customer_id FROM qb_customers WHERE company=? AND qb_id=?",
+                           (r["company"], r["qb_id"]))
+                register_id = q and q["customer_id"]
+            found[r["id"]] = {"request_id": r["id"], "status": r["status"], "register_id": register_id,
+                              "merged": bool(r["merged"]), "note": r["decision_note"],
+                              "decided_at": r["decided_at"], "job_ref": r["job_ref"]}
+    return [found.get(i) or {"request_id": i, "status": "not_found"} for i in ids]
 
 
 def reject_request(req_id, rejected_by, note=""):

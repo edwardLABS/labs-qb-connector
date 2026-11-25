@@ -59,12 +59,27 @@ A browser tab opens at http://localhost:3000. Keep the black window open while u
 | POST | `/api/requests` | Body `{company, fields, actor}` |
 | POST | `/api/requests/{id}/approve` | Body `{actor, fields?}`. Creates in QuickBooks |
 | POST | `/api/requests/{id}/reject` | Body `{actor, note?}` |
+| POST | `/api/requests/{id}/use-existing` | Body `{actor, customer_id}`. Close as an existing customer; nothing written to QuickBooks |
 | POST | `/api/customers/{company}/{qb_id}` | Body `{fields, actor}`. Update |
 | POST | `/api/customers/{company}/{qb_id}/active` | Body `{active, actor}` |
 | GET | `/api/log` | Activity log |
 
 `fields`: display_name, company_name, email, phone, addr_line1, addr_line2, city, state,
 postal_code, country, currency, notes.
+
+### For the job log (app role `JobLog`)
+
+The job log signs in with its own Entra app identity and the `JobLog` app role. It can call
+only these; every other page and action needs a person signed in.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/register/customers?q=&inactive=1` | `[{id, name, active}]`. id is the Register ID; active = active in any file |
+| GET | `/api/intake/service-codes` | `[{code, label}]`, the one shared list of services |
+| POST | `/api/register/requests` | Body `{company, fields, requested_by, job_ref?}`. 201 `{request_id, status}`. 409 `{code:"exists", register_id}` or `{code:"pending", request_id}` |
+| GET | `/api/register/requests?ids=1,2` | Up to 100. `[{request_id, status, register_id, merged, note, decided_at, job_ref}]`; status is pending, approved, rejected or not_found |
+
+The two GET lists are also open to any signed-in person.
 
 ## Desktop limits
 

@@ -88,6 +88,15 @@ def _get(path, q, environ):
         return customers.register_list(q.get("q", ""), q.get("inactive") == "1")
     if path == "/api/intake/service-codes":
         return config.SERVICE_CODES
+    if path == "/api/register/requests":
+        user.require(auth.JOBLOG)
+        try:
+            ids = list(dict.fromkeys(int(i) for i in q.get("ids", "").split(",") if i.strip()))
+        except ValueError:
+            raise QBError("ids must be request numbers separated by commas.")
+        if not ids or len(ids) > 100:
+            raise QBError("Give between 1 and 100 request ids.")
+        return customers.request_statuses(ids)
     user.require_person()
     if path == "/":
         raise Response(200, (STATIC / "index.html").read_bytes(), "text/html")
@@ -121,6 +130,21 @@ def _post(path, environ):
         raise QBError("Requests from other sites are not allowed.", status=403)
     body = _read_body(environ)
     user = auth.current_user(environ, body.get("actor", ""))
+    if path == "/api/register/requests":
+        # The job log asks for a new customer on behalf of one of its users.
+        user.require(auth.JOBLOG)
+        company, fields = body.get("company", ""), body.get("fields") or {}
+        if not isinstance(fields, dict):
+            raise QBError("fields must be an object.")
+        dup = customers.find_duplicate(company, str(fields.get("display_name") or ""))
+        if dup:
+            kind, ident, name = dup
+            key = "register_id" if kind == "exists" else "request_id"
+            raise Response(409, json.dumps({"error": f"\"{name}\" is already {'in the register' if kind == 'exists' else 'waiting for approval'}.",
+                                            "code": kind, key: ident, "name": name}).encode())
+        req = customers.create_request(company, fields, str(body.get("requested_by") or ""),
+                                       job_ref=str(body.get("job_ref") or ""), via=user.name)
+        raise Response(201, json.dumps({"request_id": req["id"], "status": req["status"]}).encode())
     user.require_person()
     if path == "/api/sync":
         targets = [body["company"]] if body.get("company") else [
@@ -130,10 +154,12 @@ def _post(path, environ):
     if path == "/api/requests":
         raise Response(201, json.dumps(customers.create_request(
             body.get("company", ""), body.get("fields") or {}, user.name)).encode())
-    m = re.fullmatch(r"/api/requests/(\d+)/(approve|reject)", path)
+    m = re.fullmatch(r"/api/requests/(\d+)/(approve|reject|use-existing)", path)
     if m:
         user.require(auth.APPROVER)
         req_id = int(m.group(1))
+        if m.group(2) == "use-existing":
+            return customers.use_existing(req_id, user.name, body.get("customer_id"))
         if m.group(2) == "approve":
             with _sync_lock:
                 return customers.approve_request(req_id, user.name, body.get("fields"))
@@ -174,7 +200,7 @@ def app(environ, start_response):
         result = Response(500, json.dumps({"error": "Unexpected error. It has been logged."}).encode())
 
     reasons = {200: "OK", 201: "Created", 302: "Found", 400: "Bad Request", 401: "Unauthorized",
-               403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 500: "Server Error"}
+               403: "Forbidden", 404: "Not Found", 409: "Conflict", 405: "Method Not Allowed", 500: "Server Error"}
     headers = [("Content-Type", result.content_type + "; charset=utf-8"),
                ("Content-Length", str(len(result.body))),
                ("Cache-Control", "no-store"),

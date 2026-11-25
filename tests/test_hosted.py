@@ -193,6 +193,53 @@ class Hosted(unittest.TestCase):
         self.assertEqual(call("/api/register/customers", headers=as_app("x", "Admin"))[0], 401)
         self.assertEqual(call("/api/register/customers", headers=TECH)[0], 200)
 
+        # the job log asks for new customers on its users' behalf; accounting decides
+        reg_ids = {c["name"]: c["id"] for c in call("/api/register/customers", headers=JOBLOG)[1]}
+        ask = lambda name, job=None: call("/api/register/requests", {
+            "company": "labs", "requested_by": "op.wilmington", "job_ref": job,
+            "fields": {"display_name": name}}, JOBLOG)
+        status, dup, _ = ask("chevron marine products, llc")
+        self.assertEqual((status, dup["code"], dup["register_id"]),
+                         (409, "exists", reg_ids["Chevron Marine Products LLC"]))
+        status, r1, _ = ask("Chevron Marine", "W26A001")
+        self.assertEqual((status, r1["status"]), (201, "pending"))
+        status, dup, _ = ask("CHEVRON MARINE")
+        self.assertEqual((status, dup["code"], dup["request_id"]), (409, "pending", r1["request_id"]))
+        r2 = ask("Shell Trading USA", "W26A002")[1]["request_id"]
+        r3 = ask("Bogus Co")[1]["request_id"]
+        self.assertEqual(call("/api/register/requests", {"company": "labs", "requested_by": "x",
+                              "fields": {"display_name": "Y"}}, TECH)[0], 403)
+        self.assertEqual(call(f"/api/requests/{r1['request_id']}/approve", {}, JOBLOG)[0], 403)
+        pending = {r["id"]: r for r in call("/api/requests?status=pending", headers=MONICA)[1]}
+        self.assertEqual(pending[r1["request_id"]]["job_ref"], "W26A001")
+
+        chevron = reg_ids["Chevron Marine Products LLC"]
+        self.assertEqual(call(f"/api/requests/{r1['request_id']}/use-existing", {"customer_id": chevron}, TECH)[0], 403)
+        self.assertEqual(call(f"/api/requests/{r1['request_id']}/use-existing", {"customer_id": 99999}, MONICA)[0], 400)
+        before = len(fake.realms["111"]["customers"])
+        self.assertEqual(call(f"/api/requests/{r1['request_id']}/use-existing", {"customer_id": chevron}, MONICA)[0], 200)
+        self.assertEqual(len(fake.realms["111"]["customers"]), before)          # nothing written to QuickBooks
+        self.assertEqual(call(f"/api/requests/{r2}/approve", {}, MONICA)[0], 200)
+        self.assertEqual(call(f"/api/requests/{r3}/reject", {"note": "Not a customer"}, MONICA)[0], 200)
+        ids = f"{r1['request_id']},{r2},{r3},{rid},424242"
+        status, states, _ = call(f"/api/register/requests?ids={ids}", headers=JOBLOG)
+        self.assertEqual(status, 200, states)
+        s1, s2, s3, s_old, s_none = states
+        self.assertEqual((s1["status"], s1["register_id"], s1["merged"], s1["job_ref"]),
+                         ("approved", chevron, True, "W26A001"))
+        shell = {c["name"]: c["id"] for c in call("/api/register/customers", headers=JOBLOG)[1]}["Shell Trading USA"]
+        self.assertEqual((s2["status"], s2["register_id"], s2["merged"]), ("approved", shell, False))
+        self.assertEqual((s3["status"], s3["note"], s3["register_id"]), ("rejected", "Not a customer", None))
+        self.assertEqual((s_old["status"], s_old["register_id"] is not None), ("approved", True))
+        self.assertEqual(s_none, {"request_id": 424242, "status": "not_found"})
+        self.assertEqual(call("/api/register/requests?ids=", headers=JOBLOG)[0], 400)
+        self.assertEqual(call("/api/register/requests?ids=a", headers=JOBLOG)[0], 400)
+        self.assertEqual(call(f"/api/register/requests?ids={r2}", headers=TECH)[0], 403)
+        log = call("/api/log", headers=ED)[1]
+        made = next(e for e in log if e["action"] == "request_created" and e["detail"].get("job_ref") == "W26A001")
+        self.assertEqual(made["actor"], "op.wilmington via job log (app:joblog-app-id)")
+        self.assertTrue(any(e["action"] == "request_merged" for e in log))
+
         # other sites cannot post even with a signed-in browser
         self.assertEqual(call("/api/sync", {}, {**ED, "Origin": "https://evil.example"})[0], 403)
 
