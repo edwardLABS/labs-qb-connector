@@ -184,8 +184,6 @@ class Hosted(unittest.TestCase):
         self.assertTrue(all(c["active"] for c in reg))
         self.assertEqual([c["name"] for c in call("/api/register/customers?q=VITOL", headers=JOBLOG)[1]],
                          ["Vitol Asia Pte Ltd"])
-        codes = [c["code"] for c in call("/api/intake/service-codes", headers=JOBLOG)[1]]
-        self.assertEqual(codes, ["SAMPLING", "SAMPLE_TEST", "INSPECTION", "TEST_ONLY"])
         for path in ("/api/status", "/api/customers", "/api/log", "/connect/labs"):
             self.assertEqual(call(path, headers=JOBLOG)[0], 403, path)
         self.assertEqual(call("/api/sync", {}, JOBLOG)[0], 403)

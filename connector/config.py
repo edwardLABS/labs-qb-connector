@@ -46,15 +46,6 @@ def _companies(text):
 
 COMPANIES = _companies(get("COMPANIES", DEFAULT_COMPANIES))
 
-# Services a job can include. One list shared by intake and the job log; never change a code
-# once used (labels may change).
-SERVICE_CODES = [
-    {"code": "SAMPLING", "label": "Sampling"},
-    {"code": "SAMPLE_TEST", "label": "Sample and Testing"},
-    {"code": "INSPECTION", "label": "Inspection"},
-    {"code": "TEST_ONLY", "label": "Testing only"},
-]
-
 CLIENT_ID = get("CLIENT_ID")
 CLIENT_SECRET = get("CLIENT_SECRET")
 ENVIRONMENT = get("ENVIRONMENT", "sandbox").lower()

@@ -76,11 +76,10 @@ only these; every other page and action needs a person signed in.
 |---|---|---|
 | GET | `/api/register/customers?q=&inactive=1` | `[{id, name, active}]`. id is the Register ID; active = active in any file |
 | GET | `/api/register/similar?name=` | Near-duplicate names, best first: `[{id, name, active, exact, score}]`, one per customer |
-| GET | `/api/intake/service-codes` | `[{code, label}]`, the one shared list of services |
 | POST | `/api/register/requests` | Body `{company, fields, requested_by, job_ref?}`. 201 `{request_id, status}`. 409 `{code:"exists", register_id}` or `{code:"pending", request_id}` |
 | GET | `/api/register/requests?ids=1,2` | Up to 100. `[{request_id, status, register_id, merged, note, decided_at, job_ref}]`; status is pending, approved, rejected or not_found |
 
-The two GET lists are also open to any signed-in person.
+The GET customer lists are also open to any signed-in person.
 
 ## Desktop limits
 
