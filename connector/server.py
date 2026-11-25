@@ -83,6 +83,12 @@ def _same_origin(environ):
 
 def _get(path, q, environ):
     user = auth.current_user(environ)
+    # Read-only lists other LABS apps (the job log) use. Any signed-in person may read them too.
+    if path == "/api/register/customers":
+        return customers.register_list(q.get("q", ""), q.get("inactive") == "1")
+    if path == "/api/intake/service-codes":
+        return config.SERVICE_CODES
+    user.require_person()
     if path == "/":
         raise Response(200, (STATIC / "index.html").read_bytes(), "text/html")
     m = re.fullmatch(r"/connect/([\w-]+)", path)
@@ -115,6 +121,7 @@ def _post(path, environ):
         raise QBError("Requests from other sites are not allowed.", status=403)
     body = _read_body(environ)
     user = auth.current_user(environ, body.get("actor", ""))
+    user.require_person()
     if path == "/api/sync":
         targets = [body["company"]] if body.get("company") else [
             c["company"] for c in db.rows("SELECT company FROM connections")]

@@ -15,15 +15,23 @@ from .intuit import QBError
 
 APPROVER = "Approver"   # approve or reject requests, edit customers, make them inactive
 ADMIN = "Admin"         # connect the QuickBooks files
+JOBLOG = "JobLog"       # the job log's service identity: read customers, service codes and intake
 ALL_ROLES = (APPROVER, ADMIN)
+SERVICE_ROLES = (JOBLOG,)
 
 _ROLE_CLAIMS = ("roles", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
 
 
 class User:
-    def __init__(self, name, roles):
+    def __init__(self, name, roles, service=False):
         self.name = name
         self.roles = set(roles)
+        self.service = service   # another app (the job log), not a person
+
+    def require_person(self):
+        if self.service:
+            raise QBError("This is only available to people signed in with Microsoft 365.",
+                          code="forbidden", status=403)
 
     def require(self, role):
         if role not in self.roles:
@@ -36,11 +44,19 @@ def current_user(environ, typed_name=""):
         return User((typed_name or "").strip(), ALL_ROLES)
     name = environ.get("HTTP_X_MS_CLIENT_PRINCIPAL_NAME", "").strip()
     encoded = environ.get("HTTP_X_MS_CLIENT_PRINCIPAL", "")
-    if not name or not encoded:
+    if not encoded:
         raise QBError("Sign in with your Microsoft 365 account.", code="signin", status=401)
     try:
         principal = json.loads(base64.b64decode(encoded))
-    except ValueError:
+        claims = principal.get("claims", [])
+    except (ValueError, AttributeError):
         raise QBError("Sign-in details could not be read.", code="signin", status=401)
-    roles = {c.get("val") for c in principal.get("claims", []) if c.get("typ") in _ROLE_CLAIMS}
-    return User(name, roles & set(ALL_ROLES))
+    roles = {c.get("val") for c in claims if c.get("typ") in _ROLE_CLAIMS}
+    if name:
+        return User(name, roles & set(ALL_ROLES))
+    # An app signed in with its own Entra identity (client credentials) has no user name.
+    # Only apps given a service role are let in, and only as that service.
+    app_id = next((c.get("val") for c in claims if c.get("typ") in ("appid", "azp") and c.get("val")), "")
+    if app_id and roles & set(SERVICE_ROLES):
+        return User(f"app:{app_id}", roles & set(SERVICE_ROLES), service=True)
+    raise QBError("Sign in with your Microsoft 365 account.", code="signin", status=401)

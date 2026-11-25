@@ -173,6 +173,26 @@ class Hosted(unittest.TestCase):
         self.assertEqual(actors["request_created"], "tech@labunker.com")
         self.assertEqual(actors["request_approved"], "monica@labunker.com")
 
+        # the job log's service identity reads the shared lists and nothing else
+        def as_app(app_id, *roles):
+            claims = [{"typ": "appid", "val": app_id}] + [{"typ": "roles", "val": r} for r in roles]
+            return {"X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps({"claims": claims}).encode()).decode()}
+        JOBLOG = as_app("joblog-app-id", "JobLog")
+        status, reg, _ = call("/api/register/customers", headers=JOBLOG)
+        self.assertEqual(status, 200, reg)
+        self.assertEqual([set(c) for c in reg], [{"id", "name", "active"}] * len(reg))
+        self.assertTrue(all(c["active"] for c in reg))
+        self.assertEqual([c["name"] for c in call("/api/register/customers?q=VITOL", headers=JOBLOG)[1]],
+                         ["Vitol Asia Pte Ltd"])
+        codes = [c["code"] for c in call("/api/intake/service-codes", headers=JOBLOG)[1]]
+        self.assertEqual(codes, ["SAMPLING", "SAMPLE_TEST", "INSPECTION", "TEST_ONLY"])
+        for path in ("/api/status", "/api/customers", "/api/log", "/connect/labs"):
+            self.assertEqual(call(path, headers=JOBLOG)[0], 403, path)
+        self.assertEqual(call("/api/sync", {}, JOBLOG)[0], 403)
+        self.assertEqual(call("/api/register/customers", headers=as_app("other-app"))[0], 401)
+        self.assertEqual(call("/api/register/customers", headers=as_app("x", "Admin"))[0], 401)
+        self.assertEqual(call("/api/register/customers", headers=TECH)[0], 200)
+
         # other sites cannot post even with a signed-in browser
         self.assertEqual(call("/api/sync", {}, {**ED, "Origin": "https://evil.example"})[0], 403)
 

@@ -142,6 +142,20 @@ def search(q="", company=None, include_inactive=False, limit=200):
     return list(grouped.values())[:limit]
 
 
+def register_list(q="", include_inactive=False):
+    """The shared customer list for other LABS apps: [{id, name, active}], by name.
+    active = active in at least one QuickBooks file."""
+    sql = ("SELECT c.id, c.name, MAX(q.active) AS active FROM customers c"
+           " JOIN qb_customers q ON q.customer_id = c.id GROUP BY c.id, c.name ORDER BY lower(c.name), c.id")
+    needle = (q or "").strip().lower()
+    out = []
+    for r in db.rows(sql):
+        active = bool(r["active"])
+        if (active or include_inactive) and needle in r["name"].lower():
+            out.append({"id": r["id"], "name": r["name"], "active": active})
+    return out
+
+
 def similar(name, limit=8):
     """Existing customers whose names look like `name`, best match first."""
     strict, loose = _strict_key(name), _loose_key(name)

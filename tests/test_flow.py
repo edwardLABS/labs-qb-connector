@@ -93,6 +93,8 @@ class Flow(unittest.TestCase):
         self.assertEqual({f["company"] for f in maersk[0]["files"]}, {"labs", "labs-sg"})
         self.assertEqual(len(call("/api/customers")[1]), 3)            # inactive hidden
         self.assertEqual(len(call("/api/customers?inactive=1")[1]), 4)
+        self.assertEqual(len(call("/api/register/customers")[1]), 3)
+        self.assertEqual(len(call("/api/register/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/customers?company=labs-sg")[1]), 2)
 
         # syncing again does not duplicate anything
