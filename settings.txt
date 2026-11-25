@@ -1,0 +1,17 @@
+# LABS QuickBooks Connector settings
+# Lines starting with # are notes. Do not share this file once the secret is filled in.
+
+CLIENT_ID=AB05NwVPxEGAmsEr4UwSBH7bgruFW43BwrRuqtBLmh3sGbEHtQ
+
+# Paste the Client Secret from the Intuit developer portal
+# (your app > Keys & credentials > Development) after the = sign.
+CLIENT_SECRET=
+
+# sandbox = Intuit test companies. production = your real QuickBooks files.
+ENVIRONMENT=sandbox
+
+# QuickBooks files, as key=Name pairs separated by ;   Add a pair to add a file.
+COMPANIES=labs=LA Bunker Surveyors;labs-sg=LA Singapore Bunker Surveyors
+
+# The Redirect URI in the Intuit portal must be http://localhost:3000/callback
+PORT=3000

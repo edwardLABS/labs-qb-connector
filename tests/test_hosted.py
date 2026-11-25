@@ -1,0 +1,194 @@
+"""Hosted-mode test: PostgreSQL, encrypted tokens, Microsoft 365 sign-in headers and roles.
+Run on its own: python tests/test_hosted.py   (needs: pip install pgserver, plus requirements.txt)
+"""
+import base64
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from cryptography.fernet import Fernet  # noqa: E402
+from fake_intuit import FakeIntuit  # noqa: E402
+
+fake = FakeIntuit()
+FAKE = f"http://127.0.0.1:{fake.serve().server_address[1]}"
+
+
+def start_postgres():
+    """A throwaway PostgreSQL: pgserver if installed, else the system's PostgreSQL 16 binaries."""
+    try:
+        import pgserver
+        return pgserver.get_server(tempfile.mkdtemp()).get_uri()
+    except ImportError:
+        pass
+    import glob
+    import shutil
+    import socket
+    bin_dir = sorted(glob.glob("/usr/lib/postgresql/*/bin"))[-1]
+    data = tempfile.mkdtemp()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    run_as = ["runuser", "-u", "postgres", "--"] if os.geteuid() == 0 else []
+    if run_as:
+        shutil.chown(data, "postgres")
+    subprocess.run(run_as + [f"{bin_dir}/initdb", "-D", data, "-U", "postgres", "--auth=trust"],
+                   check=True, capture_output=True)
+    subprocess.run(run_as + [f"{bin_dir}/pg_ctl", "-D", data, "-w", "-l", f"{data}/log",
+                             "-o", f"-p {port} -k {data} -c listen_addresses=127.0.0.1", "start"],
+                   check=True, capture_output=True)
+    return f"postgresql://postgres@127.0.0.1:{port}/postgres"
+
+
+PG_URI = start_postgres()
+ENV = {
+    "QB_SETTINGS_FILE": "/nonexistent", "QB_CLIENT_ID": "id", "QB_CLIENT_SECRET": "secret",
+    "QB_ENVIRONMENT": "production", "QB_AUTH_MODE": "entra",
+    "QB_DATABASE_URL": PG_URI, "QB_TOKEN_KEY": Fernet.generate_key().decode(),
+    "QB_REDIRECT_URI": "https://labs-connector.example/callback",
+    "QB_AUTH_URL": FAKE + "/authorize", "QB_TOKEN_URL": FAKE + "/token", "QB_API_BASE": FAKE,
+    "QB_PAGE_SIZE": "2",
+}
+os.environ.update(ENV)
+
+from connector import db  # noqa: E402
+from run import serve  # noqa: E402
+
+server = serve(port=0)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+BASE = f"http://127.0.0.1:{server.server_address[1]}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+
+
+def as_user(email, *roles):
+    """The headers Azure App Service adds after Microsoft 365 sign-in."""
+    principal = {"auth_typ": "aad", "claims": [{"typ": "roles", "val": r} for r in roles]}
+    return {"X-MS-CLIENT-PRINCIPAL-NAME": email,
+            "X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps(principal).encode()).decode()}
+
+
+TECH = as_user("tech@labunker.com")
+MONICA = as_user("monica@labunker.com", "Approver")
+ED = as_user("edward.chen@labunker.com", "Approver", "Admin")
+
+
+def call(path, body=None, headers=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method="POST" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with opener.open(req) as r:
+            return r.status, json.loads(r.read() or b"null"), r.headers
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw), e.headers
+        except ValueError:
+            return e.code, raw.decode(), e.headers
+
+
+def connect(company, realm, who):
+    status, _, headers = call(f"/connect/{company}", headers=who)
+    if status != 302:
+        return status
+    state = urllib.parse.parse_qs(urllib.parse.urlparse(headers["Location"]).query)["state"][0]
+    assert "redirect_uri=https%3A%2F%2Flabs-connector.example%2Fcallback" in headers["Location"]
+    return call(f"/callback?code=abc&state={state}&realmId={realm}", headers=who)[0]
+
+
+class Hosted(unittest.TestCase):
+    def test_everything_in_order(self):
+        # nobody gets in without Microsoft 365 sign-in
+        for path in ("/", "/api/status", "/api/customers", "/connect/labs"):
+            self.assertEqual(call(path)[0], 401, path)
+        self.assertEqual(call("/api/sync", {"actor": "Ed"})[0], 401)
+        half = {"X-MS-CLIENT-PRINCIPAL-NAME": "someone@evil.example"}
+        self.assertEqual(call("/api/status", headers=half)[0], 401)
+
+        # only an Admin can connect QuickBooks
+        self.assertEqual(connect("labs", "111", TECH), 403)
+        self.assertEqual(connect("labs", "111", MONICA), 403)
+        self.assertEqual(connect("labs", "111", ED), 302)
+        self.assertEqual(connect("labs-sg", "222", ED), 302)
+
+        # tokens are encrypted in the database, and still work
+        stored = db.row("SELECT access_token, refresh_token FROM connections WHERE company='labs'")
+        self.assertTrue(stored["access_token"].startswith("enc:"))
+        self.assertTrue(stored["refresh_token"].startswith("enc:"))
+        self.assertNotIn("at-", stored["access_token"])
+        status, me, _ = call("/api/status", headers=TECH)
+        self.assertEqual((me["user"], me["auth_mode"]), ({"name": "tech@labunker.com", "roles": []}, "entra"))
+        self.assertEqual(me["files"][0]["qb_company_name"], "Sandbox LA Bunker Surveyors")
+
+        # any signed-in user can sync, search and request
+        status, result, _ = call("/api/sync", {}, TECH)
+        self.assertEqual({r["company"]: r["customers"] for r in result}, {"labs": 3, "labs-sg": 2})
+        names = [c["name"] for c in call("/api/customers", headers=TECH)[1]]
+        self.assertEqual(names, ["Chevron Marine Products LLC", "Maersk Oil Trading Inc", "Vitol Asia Pte Ltd"])
+        status, req, _ = call("/api/requests", {"company": "labs", "actor": "Somebody Else",
+                                                "fields": {"display_name": "Vitol Asia Pte Ltd"}}, TECH)
+        self.assertEqual(status, 201)
+        self.assertEqual(req["requested_by"], "tech@labunker.com")   # typed name is ignored
+
+        # only an Approver can approve, reject, edit or deactivate
+        rid = req["id"]
+        self.assertEqual(call(f"/api/requests/{rid}/approve", {}, TECH)[0], 403)
+        self.assertEqual(call(f"/api/requests/{rid}/reject", {}, TECH)[0], 403)
+        self.assertEqual(call("/api/customers/labs/1", {"fields": {"email": "a@b.c"}}, TECH)[0], 403)
+        self.assertEqual(call("/api/customers/labs/1/active", {"active": False}, TECH)[0], 403)
+        self.assertEqual(len(fake.realms["111"]["customers"]), 3)    # nothing was written
+        status, done, _ = call(f"/api/requests/{rid}/approve", {"actor": "Fake Name"}, MONICA)
+        self.assertEqual(status, 200, done)
+        self.assertEqual(done["request"]["decided_by"], "monica@labunker.com")
+        self.assertEqual(len(call("/api/customers?q=vitol", headers=TECH)[1][0]["files"]), 2)
+        self.assertEqual(call("/api/customers/labs/1", {"fields": {"email": "ap@chevron.example"}}, MONICA)[0], 200)
+        self.assertEqual(call("/api/customers/labs/1/active", {"active": False}, MONICA)[0], 200)
+        self.assertEqual(call("/api/customers/labs/1/active", {"active": True}, MONICA)[0], 200)
+
+        # token refresh round-trips through encryption
+        fake.valid_tokens.clear()
+        self.assertEqual(call("/api/sync", {"company": "labs"}, MONICA)[0], 200)
+
+        # the log records the signed-in account, not anything typed
+        actors = {e["action"]: e["actor"] for e in call("/api/log", headers=ED)[1]}
+        self.assertEqual(actors["connected"], "edward.chen@labunker.com")
+        self.assertEqual(actors["request_created"], "tech@labunker.com")
+        self.assertEqual(actors["request_approved"], "monica@labunker.com")
+
+        # other sites cannot post even with a signed-in browser
+        self.assertEqual(call("/api/sync", {}, {**ED, "Origin": "https://evil.example"})[0], 403)
+
+    def test_refuses_unsafe_settings(self):
+        def start(**changes):
+            env = {**os.environ, **ENV, **changes}
+            return subprocess.run([sys.executable, "-c", "import app"], cwd=ROOT, env=env,
+                                  capture_output=True, text=True)
+        self.assertEqual(start().returncode, 0)
+        for change, word in (({"QB_TOKEN_KEY": ""}, "TOKEN_KEY"), ({"QB_AUTH_MODE": "local"}, "AUTH_MODE"),
+                             ({"QB_DATABASE_URL": ""}, "DATABASE_URL"),
+                             ({"QB_REDIRECT_URI": "http://localhost:3000/callback"}, "REDIRECT_URI")):
+            result = start(**change)
+            self.assertNotEqual(result.returncode, 0, change)
+            self.assertIn(word, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

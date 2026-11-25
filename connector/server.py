@@ -1,0 +1,188 @@
+"""Web app (WSGI): the JSON API the job register will call, plus a test page.
+
+Hosted it is served by gunicorn behind Azure App Service sign-in; on a desktop run.py serves it.
+"""
+import html
+import json
+import pathlib
+import re
+import threading
+import urllib.parse
+
+from . import auth, config, customers, db, intuit
+from .intuit import QBError
+
+STATIC = pathlib.Path(__file__).parent / "static"
+_sync_lock = threading.Lock()
+
+
+def status(user):
+    connections = {c["company"]: c for c in db.rows("SELECT * FROM connections")}
+    files = []
+    for key, label in config.COMPANIES.items():
+        c = connections.get(key)
+        count = db.row("SELECT COUNT(*) AS n FROM qb_customers WHERE company=? AND active=1", (key,))["n"]
+        files.append({
+            "company": key, "label": label, "connected": bool(c),
+            "qb_company_name": c and c["qb_company_name"], "realm_id": c and c["realm_id"],
+            "last_sync_at": c and c["last_sync_at"], "active_customers": count,
+        })
+    return {"environment": config.ENVIRONMENT, "secret_set": bool(config.CLIENT_SECRET),
+            "auth_mode": config.AUTH_MODE, "user": {"name": user.name, "roles": sorted(user.roles)},
+            "files": files}
+
+
+def log_entries():
+    entries = db.rows("SELECT * FROM audit_log ORDER BY id DESC LIMIT 100")
+    for e in entries:
+        e["detail"] = json.loads(e["detail"]) if e["detail"] else None
+        e["company_label"] = config.COMPANIES.get(e["company"], e["company"])
+    return entries
+
+
+class Response(Exception):
+    """Raised by handlers to send something other than JSON 200."""
+
+    def __init__(self, code, body=b"", content_type="application/json", headers=None):
+        self.code, self.body, self.content_type, self.headers = code, body, content_type, headers or {}
+
+
+def _page(title, message, code):
+    return Response(code, (
+        f"<!doctype html><meta charset=utf-8><title>{html.escape(title)}</title>"
+        f"<body style='font-family:system-ui;max-width:560px;margin:80px auto'>"
+        f"<h2>{html.escape(title)}</h2><p>{html.escape(message)}</p>"
+        f"<p><a href='/'>Back to the connector</a></p>").encode(), "text/html")
+
+
+def _read_body(environ):
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        length = 0
+    if not length:
+        return {}
+    if length > 1_000_000:
+        raise QBError("Request is too large.")
+    try:
+        data = json.loads(environ["wsgi.input"].read(length))
+    except ValueError:
+        raise QBError("Request body must be JSON.")
+    if not isinstance(data, dict):
+        raise QBError("Request body must be a JSON object.")
+    return data
+
+
+def _same_origin(environ):
+    """Refuse POSTs sent by a page on another site."""
+    origin = environ.get("HTTP_ORIGIN")
+    if not origin:
+        return True
+    return urllib.parse.urlparse(origin).netloc == environ.get("HTTP_HOST", "")
+
+
+def _get(path, q, environ):
+    user = auth.current_user(environ)
+    if path == "/":
+        raise Response(200, (STATIC / "index.html").read_bytes(), "text/html")
+    m = re.fullmatch(r"/connect/([\w-]+)", path)
+    if m:
+        user.require(auth.ADMIN)
+        raise Response(302, headers={"Location": intuit.authorize_url(m.group(1))})
+    if path == "/callback":
+        user.require(auth.ADMIN)
+        if q.get("error"):
+            raise QBError("QuickBooks sign-in was cancelled or denied.")
+        if not all(q.get(k) for k in ("code", "state", "realmId")):
+            raise QBError("QuickBooks did not return the expected sign-in details.")
+        intuit.complete_sign_in(q["state"], q["code"], q["realmId"], user.name or None)
+        raise Response(302, headers={"Location": "/"})
+    if path == "/api/status":
+        return status(user)
+    if path == "/api/customers":
+        return customers.search(q.get("q", ""), q.get("company") or None, q.get("inactive") == "1")
+    if path == "/api/similar":
+        return customers.similar(q.get("name", ""))
+    if path == "/api/requests":
+        return customers.list_requests(q.get("status") or None)
+    if path == "/api/log":
+        return log_entries()
+    raise Response(404, json.dumps({"error": "Not found."}).encode())
+
+
+def _post(path, environ):
+    if not _same_origin(environ):
+        raise QBError("Requests from other sites are not allowed.", status=403)
+    body = _read_body(environ)
+    user = auth.current_user(environ, body.get("actor", ""))
+    if path == "/api/sync":
+        targets = [body["company"]] if body.get("company") else [
+            c["company"] for c in db.rows("SELECT company FROM connections")]
+        with _sync_lock:
+            return [customers.sync(c, user.name) for c in targets]
+    if path == "/api/requests":
+        raise Response(201, json.dumps(customers.create_request(
+            body.get("company", ""), body.get("fields") or {}, user.name)).encode())
+    m = re.fullmatch(r"/api/requests/(\d+)/(approve|reject)", path)
+    if m:
+        user.require(auth.APPROVER)
+        req_id = int(m.group(1))
+        if m.group(2) == "approve":
+            with _sync_lock:
+                return customers.approve_request(req_id, user.name, body.get("fields"))
+        return customers.reject_request(req_id, user.name, body.get("note", ""))
+    m = re.fullmatch(r"/api/customers/([\w-]+)/(\w+)(/active)?", path)
+    if m:
+        user.require(auth.APPROVER)
+        company, qb_id, active = m.groups()
+        with _sync_lock:
+            if active:
+                return customers.set_active(company, qb_id, bool(body.get("active")), user.name)
+            return customers.update_customer(company, qb_id, body.get("fields") or {}, user.name)
+    raise Response(404, json.dumps({"error": "Not found."}).encode())
+
+
+def app(environ, start_response):
+    method = environ["REQUEST_METHOD"]
+    path = environ.get("PATH_INFO", "/").rstrip("/") or "/"
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(environ.get("QUERY_STRING", "")).items()}
+    browser_page = path == "/" or path == "/callback" or path.startswith("/connect/")
+    try:
+        if method == "GET":
+            result = Response(200, json.dumps(_get(path, q, environ)).encode())
+        elif method == "POST":
+            result = Response(200, json.dumps(_post(path, environ)).encode())
+        else:
+            result = Response(405, json.dumps({"error": "Method not allowed."}).encode())
+    except Response as response:
+        result = response
+    except QBError as err:
+        code = err.status if err.status in (401, 403) else 400
+        if browser_page:
+            result = _page("Could not continue", err.message, code)
+        else:
+            result = Response(code, json.dumps({"error": err.message, "code": err.code}).encode())
+    except Exception as err:  # keep serving and say what went wrong
+        environ["wsgi.errors"].write(f"Unexpected error on {method} {path}: {err!r}\n")
+        result = Response(500, json.dumps({"error": "Unexpected error. It has been logged."}).encode())
+
+    reasons = {200: "OK", 201: "Created", 302: "Found", 400: "Bad Request", 401: "Unauthorized",
+               403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 500: "Server Error"}
+    headers = [("Content-Type", result.content_type + "; charset=utf-8"),
+               ("Content-Length", str(len(result.body))),
+               ("Cache-Control", "no-store"),
+               ("X-Content-Type-Options", "nosniff"),
+               ("X-Frame-Options", "DENY"),
+               ("Referrer-Policy", "no-referrer")]
+    headers += list(result.headers.items())
+    start_response(f"{result.code} {reasons.get(result.code, '')}", headers)
+    return [result.body]
+
+
+def create_app():
+    """Check the settings, prepare the database and return the WSGI app."""
+    found = config.problems()
+    if found:
+        raise SystemExit("Refusing to start:\n- " + "\n- ".join(found))
+    db.init()
+    return app

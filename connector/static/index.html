@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LABS QuickBooks Connector</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5d6b7a; --line:#d9dee5; --bg:#f4f6f8; --card:#fff;
+          --accent:#0b5cab; --ok:#1a7f4b; --warn:#9a5b00; --warnbg:#fff4dc; --bad:#b3261e; --badbg:#fdecea; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#12283f; color:#fff; padding:14px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  header .env { font-size:12px; padding:2px 8px; border-radius:10px; background:#ffd166; color:#3a2a00; text-transform:uppercase; letter-spacing:.04em; }
+  header label { margin-left:auto; font-size:13px; display:flex; gap:8px; align-items:center; }
+  main { max-width:1040px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:18px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  .files { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+  .file { border:1px solid var(--line); border-radius:8px; padding:14px; }
+  .file h3 { margin:0 0 4px; font-size:15px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#b8c0cb; margin-right:6px; }
+  .dot.on { background:var(--ok); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  input, select, textarea { font:inherit; padding:7px 9px; border:1px solid #b9c2cd; border-radius:6px; background:#fff; color:var(--ink); min-width:0; }
+  input:focus, select:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button, a.btn { font:inherit; padding:7px 13px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+  button.ghost { background:#fff; color:var(--accent); }
+  button.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
+  .grid label { display:grid; gap:3px; font-size:13px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); border-top:0; }
+  .scroll { overflow-x:auto; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#e7eef7; color:#0b3d73; margin:0 4px 4px 0; }
+  .tag.off { background:#eceff2; color:var(--muted); text-decoration:line-through; }
+  .note { padding:10px 12px; border-radius:6px; font-size:14px; margin-top:10px; }
+  .note.warn { background:var(--warnbg); color:var(--warn); }
+  .note.bad { background:var(--badbg); color:var(--bad); }
+  .note.ok { background:#e6f4ec; color:var(--ok); }
+  .note ul { margin:4px 0 0; padding-left:18px; }
+  .empty { color:var(--muted); padding:8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LABS QuickBooks Connector</h1>
+  <span class="env" id="env"></span>
+  <label id="who">Your name <input id="actor" placeholder="e.g. Ed" size="14"></label>
+</header>
+<main>
+  <div id="banner"></div>
+
+  <section>
+    <h2>QuickBooks files</h2>
+    <div class="files" id="files"></div>
+  </section>
+
+  <section>
+    <h2>Find a customer</h2>
+    <div class="row" style="margin-top:0">
+      <input id="q" placeholder="Search by name or email" style="flex:1 1 240px">
+      <select id="qCompany"><option value="">Both files</option></select>
+      <label class="muted"><input type="checkbox" id="qInactive"> Show inactive</label>
+    </div>
+    <div class="scroll"><table id="results"></table></div>
+  </section>
+
+  <section>
+    <h2>Request a new customer</h2>
+    <form id="reqForm">
+      <div class="grid">
+        <label>QuickBooks file <select name="company" required></select></label>
+        <label>Customer name (as it should appear) <input name="display_name" required autocomplete="off"></label>
+        <label>Legal company name <input name="company_name"></label>
+        <label>Billing email <input name="email" type="email"></label>
+        <label>Phone <input name="phone"></label>
+        <label>Address <input name="addr_line1"></label>
+        <label>City <input name="city"></label>
+        <label>State / province <input name="state"></label>
+        <label>Postal code <input name="postal_code"></label>
+        <label>Country <input name="country"></label>
+        <label>Currency (blank = file default) <input name="currency" maxlength="3" placeholder="USD, SGD"></label>
+        <label>Notes for accounting <input name="notes"></label>
+      </div>
+      <div id="similar"></div>
+      <div class="row"><button type="submit">Send request to accounting</button><span id="reqMsg"></span></div>
+    </form>
+  </section>
+
+  <section>
+    <h2>Requests waiting for approval</h2>
+    <p class="muted" style="margin-top:-6px">Approving creates the customer in QuickBooks. Use "Edit name" to fix the name first.</p>
+    <div class="scroll"><table id="pending"></table></div>
+    <div id="pendingMsg"></div>
+  </section>
+
+  <section>
+    <h2>Activity</h2>
+    <div class="scroll"><table id="log"></table></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const when = t => t ? new Date(t * 1000).toLocaleString() : "never";
+const actor = () => $("actor") ? $("actor").value.trim() : state.user.name;
+let state = { files: [], user: { name: "", roles: [] } };
+const can = role => state.user.roles.includes(role);
+
+try { $("actor").value = localStorage.getItem("actor") || ""; } catch (e) {}
+$("actor").addEventListener("input", e => { try { localStorage.setItem("actor", e.target.value.trim()); } catch (err) {} });
+
+// Hosted: actions carry the Microsoft 365 sign-in token. Azure's sign-in layer refuses
+// actions that rely on the cookie alone, which also stops other sites triggering them.
+let idToken = null;
+async function signInHeaders() {
+  if (state.auth_mode !== "entra") return {};
+  if (!idToken) {
+    const me = await fetch("/.auth/me").then(r => r.json()).catch(() => []);
+    idToken = me[0] && me[0].id_token;
+  }
+  return idToken ? { Authorization: "Bearer " + idToken } : {};
+}
+async function call(path, body, retried) {
+  const opts = body ? { method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", ...(await signInHeaders()) } } : {};
+  const res = await fetch(path, opts);
+  if (body && state.auth_mode === "entra" && [401, 403].includes(res.status) && !(await res.clone().text())) {
+    if (!retried) {  // token expired: renew it once and try again
+      idToken = null;
+      await fetch("/.auth/refresh").catch(() => {});
+      return call(path, body, true);
+    }
+    throw new Error("Your sign-in has expired. Reload the page and try again.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+const note = (kind, text) => `<div class="note ${kind}">${esc(text)}</div>`;
+
+async function loadStatus() {
+  state = await call("/api/status");
+  $("env").textContent = state.environment;
+  if (state.auth_mode === "entra") $("who").textContent = "Signed in as " + state.user.name + (state.user.roles.length ? " (" + state.user.roles.join(", ") + ")" : "");
+  $("banner").innerHTML = state.secret_set ? "" :
+    note("bad", "The Client Secret is missing. Open settings.txt, paste it after CLIENT_SECRET=, save, then restart the connector.");
+  $("files").innerHTML = state.files.map(f => `
+    <div class="file">
+      <h3><span class="dot ${f.connected ? "on" : ""}"></span>${esc(f.label)}</h3>
+      <div class="muted">${f.connected
+        ? `Linked to QuickBooks company: <b>${esc(f.qb_company_name || f.realm_id)}</b><br>${f.active_customers} active customers &middot; last sync ${esc(when(f.last_sync_at))}`
+        : "Not connected"}</div>
+      <div class="row">
+        ${can("Admin") ? `<a class="btn" href="/connect/${esc(f.company)}">${f.connected ? "Reconnect" : "Connect to QuickBooks"}</a>` : ""}
+        ${f.connected ? `<button class="ghost" data-sync="${esc(f.company)}">Sync customers</button>` : ""}
+      </div>
+      <div data-msg="${esc(f.company)}"></div>
+    </div>`).join("");
+  const options = state.files.map(f => `<option value="${esc(f.company)}">${esc(f.label)}</option>`).join("");
+  if (!$("reqForm").company.options.length) {
+    $("reqForm").company.innerHTML = options;
+    $("qCompany").insertAdjacentHTML("beforeend", options);
+  }
+}
+
+$("files").addEventListener("click", async e => {
+  const key = e.target.dataset.sync;
+  if (!key) return;
+  e.target.disabled = true;
+  const box = document.querySelector(`[data-msg="${key}"]`);
+  box.innerHTML = note("warn", "Syncing…");
+  try {
+    const [r] = await call("/api/sync", { company: key, actor: actor() });
+    await refresh();
+    document.querySelector(`[data-msg="${key}"]`).innerHTML = note("ok", `Synced ${r.customers} customers.`);
+  } catch (err) { box.innerHTML = note("bad", err.message); e.target.disabled = false; }
+});
+
+async function loadResults() {
+  const p = new URLSearchParams({ q: $("q").value, company: $("qCompany").value, inactive: $("qInactive").checked ? "1" : "" });
+  const list = await call("/api/customers?" + p);
+  $("results").innerHTML = list.length ? `<tr><th>Customer</th><th>In file</th><th>Email</th><th>Phone</th><th></th></tr>` +
+    list.map(c => c.files.map((f, i) => `<tr>
+      <td>${i ? "" : `<b>${esc(c.name)}</b><div class="muted">Register ID ${c.id}</div>`}</td>
+      <td><span class="tag ${f.active ? "" : "off"}">${esc(f.company_label)}</span>
+          <div class="muted">${esc(f.full_name && f.full_name !== c.name ? f.full_name : "")} ${esc(f.currency || "")}</div></td>
+      <td>${esc(f.email)}</td><td>${esc(f.phone)}</td>
+      <td>${can("Approver") ? `<button class="${f.active ? "danger" : "ghost"}" data-company="${esc(f.company)}" data-id="${esc(f.qb_id)}" data-active="${f.active ? 0 : 1}" data-name="${esc(f.display_name)}">${f.active ? "Make inactive" : "Reactivate"}</button>` : ""}</td>
+    </tr>`).join("")).join("")
+    : `<tr><td class="empty">No customers found. Connect a file and click Sync customers.</td></tr>`;
+}
+let searchTimer;
+for (const id of ["q", "qCompany", "qInactive"]) $(id).addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadResults, 200); });
+
+$("results").addEventListener("click", async e => {
+  const d = e.target.dataset;
+  if (!d.id) return;
+  if (!actor()) return alertBox($("results"), "Enter your name at the top first.");
+  const active = d.active === "1";
+  if (!active && !confirm(`Make "${d.name}" inactive in QuickBooks?`)) return;
+  e.target.disabled = true;
+  try { await call(`/api/customers/${d.company}/${d.id}/active`, { active, actor: actor() }); await refresh(); }
+  catch (err) { alertBox($("results"), err.message); e.target.disabled = false; }
+});
+function alertBox(el, text) { el.insertAdjacentHTML("afterend", note("bad", text)); setTimeout(() => el.nextElementSibling?.remove(), 6000); }
+
+let simTimer;
+$("reqForm").display_name.addEventListener("input", e => {
+  clearTimeout(simTimer);
+  simTimer = setTimeout(async () => {
+    const list = await call("/api/similar?name=" + encodeURIComponent(e.target.value));
+    $("similar").innerHTML = list.length ? `<div class="note warn">Similar customers already in QuickBooks:<ul>${
+      list.map(m => `<li><b>${esc(m.display_name)}</b> in ${esc(m.company_label)}${m.exact ? " (same name)" : ""}${m.active ? "" : " (inactive)"}</li>`).join("")
+    }</ul></div>` : "";
+  }, 250);
+});
+
+$("reqForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const fields = Object.fromEntries(new FormData(e.target));
+  const company = fields.company; delete fields.company;
+  try {
+    await call("/api/requests", { company, fields, actor: actor() });
+    e.target.reset(); $("similar").innerHTML = "";
+    $("reqMsg").innerHTML = `<span style="color:var(--ok)">Request sent.</span>`;
+    await refresh();
+  } catch (err) { $("reqMsg").innerHTML = `<span style="color:var(--bad)">${esc(err.message)}</span>`; }
+});
+
+async function loadPending() {
+  const list = await call("/api/requests?status=pending");
+  $("pending").innerHTML = list.length ? `<tr><th>Customer</th><th>File</th><th>Details</th><th>Requested</th><th></th></tr>` +
+    list.map(r => `<tr>
+      <td><b>${esc(r.fields.display_name)}</b></td>
+      <td>${esc(r.company_label)}</td>
+      <td class="muted">${esc([r.fields.email, r.fields.phone, r.fields.addr_line1, r.fields.city, r.fields.country, r.fields.currency, r.fields.notes].filter(Boolean).join(" · "))}</td>
+      <td class="muted">${esc(r.requested_by)}<br>${esc(when(r.requested_at))}</td>
+      <td>${can("Approver") ? `<div class="row" style="margin:0">
+        <button data-req="${r.id}" data-act="approve">Approve</button>
+        <button class="ghost" data-req="${r.id}" data-act="edit" data-name="${esc(r.fields.display_name)}">Edit name</button>
+        <button class="danger" data-req="${r.id}" data-act="reject">Reject</button></div>` : "Waiting for accounting"}</td>
+    </tr>`).join("") : `<tr><td class="empty">Nothing waiting.</td></tr>`;
+}
+
+$("pending").addEventListener("click", async e => {
+  const d = e.target.dataset;
+  if (!d.req) return;
+  const body = { actor: actor() };
+  let action = d.act;
+  if (action === "edit") {
+    const name = prompt("Customer name to create in QuickBooks:", d.name);
+    if (!name) return;
+    body.fields = { display_name: name }; action = "approve";
+  }
+  if (action === "reject") body.note = prompt("Reason (optional):") || "";
+  e.target.disabled = true;
+  try { await call(`/api/requests/${d.req}/${action}`, body); $("pendingMsg").innerHTML = ""; await refresh(); }
+  catch (err) { $("pendingMsg").innerHTML = note("bad", err.message); e.target.disabled = false; }
+});
+
+const describe = e => {
+  const d = e.detail || {};
+  return ({
+    connected: `Connected to QuickBooks company "${d.qb_company_name || d.realm_id}"`,
+    sync: `Synced ${d.customers} customers`,
+    request_created: `Requested new customer "${d.name}"`,
+    request_approved: `Approved "${d.name}" and created it in QuickBooks (ID ${d.qb_id})`,
+    request_rejected: `Rejected "${d.name}"${d.note ? ": " + d.note : ""}`,
+    customer_updated: `Updated customer ${d.qb_id}`,
+    customer_deactivated: `Made customer ${d.qb_id} inactive`,
+    customer_reactivated: `Reactivated customer ${d.qb_id}`,
+  })[e.action] || e.action;
+};
+async function loadLog() {
+  const list = await call("/api/log");
+  $("log").innerHTML = list.length ? `<tr><th>When</th><th>Who</th><th>File</th><th>What</th></tr>` +
+    list.slice(0, 30).map(e => `<tr><td class="muted">${esc(when(e.at))}</td><td>${esc(e.actor || "")}</td><td>${esc(e.company_label || "")}</td><td>${esc(describe(e))}</td></tr>`).join("")
+    : `<tr><td class="empty">No activity yet.</td></tr>`;
+}
+
+async function refresh() { await loadStatus(); await Promise.all([loadResults(), loadPending(), loadLog()]); }
+refresh().catch(err => { $("banner").innerHTML = note("bad", err.message); });
+</script>
+</body>
+</html>
