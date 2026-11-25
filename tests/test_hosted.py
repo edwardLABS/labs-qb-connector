@@ -192,6 +192,11 @@ class Hosted(unittest.TestCase):
         self.assertEqual(call("/api/register/customers", headers=as_app("other-app"))[0], 401)
         self.assertEqual(call("/api/register/customers", headers=as_app("x", "Admin"))[0], 401)
         self.assertEqual(call("/api/register/customers", headers=TECH)[0], 200)
+        status, sim, _ = call("/api/register/similar?name=vitol%20asia", headers=JOBLOG)
+        self.assertEqual(status, 200, sim)
+        self.assertEqual([(s["name"], set(s)) for s in sim],
+                         [("Vitol Asia Pte Ltd", {"id", "name", "active", "exact", "score"})])  # one entry, two files
+        self.assertEqual(call("/api/register/similar?name=zz", headers=JOBLOG)[1], [])
 
         # the job log asks for new customers on its users' behalf; accounting decides
         reg_ids = {c["name"]: c["id"] for c in call("/api/register/customers", headers=JOBLOG)[1]}

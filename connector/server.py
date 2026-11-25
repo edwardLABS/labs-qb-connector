@@ -86,6 +86,8 @@ def _get(path, q, environ):
     # Read-only lists other LABS apps (the job log) use. Any signed-in person may read them too.
     if path == "/api/register/customers":
         return customers.register_list(q.get("q", ""), q.get("inactive") == "1")
+    if path == "/api/register/similar":
+        return customers.register_similar(q.get("name", ""))
     if path == "/api/intake/service-codes":
         return config.SERVICE_CODES
     if path == "/api/register/requests":

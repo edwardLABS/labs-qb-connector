@@ -178,6 +178,21 @@ def similar(name, limit=8):
     return out[:limit]
 
 
+def register_similar(name, limit=8):
+    """similar(), one entry per register customer: [{id, name, active, exact, score}], best first."""
+    out, seen = [], {}
+    for m in similar(name, limit=50):
+        cid = m["customer_id"]
+        if cid in seen:
+            seen[cid]["active"] = seen[cid]["active"] or m["active"]
+            continue
+        c = db.row("SELECT name FROM customers WHERE id=?", (cid,))
+        seen[cid] = {"id": cid, "name": c["name"] if c else m["display_name"], "active": m["active"],
+                     "exact": m["exact"], "score": m["score"]}
+        out.append(seen[cid])
+    return out[:limit]
+
+
 # ---------- new-customer requests ----------
 
 def _clean(fields):
