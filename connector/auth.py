@@ -15,9 +15,10 @@ from .intuit import QBError
 
 APPROVER = "Approver"   # approve or reject requests, edit customers, make them inactive
 ADMIN = "Admin"         # connect the QuickBooks files
-JOBLOG = "JobLog"       # the job log's service identity: read customers, service codes and intake
+JOBLOG = "JobLog"       # the job log app: read customers, request new ones
+BILLING = "Billing"     # the billing app: read customers with their QuickBooks IDs, run a sync
 ALL_ROLES = (APPROVER, ADMIN)
-SERVICE_ROLES = (JOBLOG,)
+SERVICE_ROLES = (JOBLOG, BILLING)
 
 _ROLE_CLAIMS = ("roles", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role")
 

@@ -85,7 +85,10 @@ def _get(path, q, environ):
     user = auth.current_user(environ)
     # Read-only lists other LABS apps (the job log) use. Any signed-in person may read them too.
     if path == "/api/register/customers":
-        return customers.register_list(q.get("q", ""), q.get("inactive") == "1")
+        with_files = q.get("files") == "1"
+        if with_files and user.service:
+            user.require(auth.BILLING)
+        return customers.register_list(q.get("q", ""), q.get("inactive") == "1", with_files)
     if path == "/api/register/similar":
         return customers.register_similar(q.get("name", ""))
     if path == "/api/register/requests":
@@ -145,7 +148,10 @@ def _post(path, environ):
         req = customers.create_request(company, fields, str(body.get("requested_by") or ""),
                                        job_ref=str(body.get("job_ref") or ""), via=user.name)
         raise Response(201, json.dumps({"request_id": req["id"], "status": req["status"]}).encode())
-    user.require_person()
+    if path == "/api/sync" and user.service:
+        user.require(auth.BILLING)   # the billing app may refresh QuickBooks IDs it finds stale
+    else:
+        user.require_person()
     if path == "/api/sync":
         targets = [body["company"]] if body.get("company") else [
             c["company"] for c in db.rows("SELECT company FROM connections")]

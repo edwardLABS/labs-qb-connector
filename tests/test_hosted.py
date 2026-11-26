@@ -190,6 +190,28 @@ class Hosted(unittest.TestCase):
         self.assertEqual(call("/api/register/customers", headers=as_app("other-app"))[0], 401)
         self.assertEqual(call("/api/register/customers", headers=as_app("x", "Admin"))[0], 401)
         self.assertEqual(call("/api/register/customers", headers=TECH)[0], 200)
+
+        # the billing app: customers with their QuickBooks IDs per file, and a sync; nothing else
+        BILLING = as_app("billing-app-id", "Billing")
+        status, withfiles, _ = call("/api/register/customers?files=1&q=vitol", headers=BILLING)
+        self.assertEqual(status, 200, withfiles)
+        self.assertEqual(set(withfiles[0]["files"]), {"labs", "labs-sg"})
+        self.assertEqual(set(withfiles[0]["files"]["labs"]), {"qb_id", "display_name", "active"})
+        for c in call("/api/register/customers?files=1&inactive=1", headers=BILLING)[1]:   # matches the stored records
+            stored = {r["company"]: r["qb_id"] for r in
+                      db.rows("SELECT company, qb_id FROM qb_customers WHERE customer_id=?", (c["id"],))}
+            self.assertEqual({k: v["qb_id"] for k, v in c["files"].items()}, stored, c["name"])
+        self.assertEqual(call("/api/register/customers?files=1", headers=JOBLOG)[0], 403)
+        self.assertEqual(call("/api/register/customers?files=1", headers=TECH)[0], 200)
+        self.assertEqual(call("/api/register/similar?name=vitol", headers=BILLING)[0], 200)
+        status, synced, _ = call("/api/sync", {"company": "labs"}, BILLING)
+        self.assertEqual((status, synced[0]["company"]), (200, "labs"))
+        self.assertEqual(call("/api/sync", {}, JOBLOG)[0], 403)
+        self.assertEqual(call("/api/register/requests", {"company": "labs", "requested_by": "x",
+                              "fields": {"display_name": "Q"}}, BILLING)[0], 403)
+        for path in ("/api/status", "/api/customers", "/api/log", "/api/requests"):
+            self.assertEqual(call(path, headers=BILLING)[0], 403, path)
+        self.assertEqual(call("/api/customers/labs/1/active", {"active": False}, BILLING)[0], 403)
         status, sim, _ = call("/api/register/similar?name=vitol%20asia", headers=JOBLOG)
         self.assertEqual(status, 200, sim)
         self.assertEqual([(s["name"], set(s)) for s in sim],

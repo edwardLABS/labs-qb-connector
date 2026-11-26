@@ -67,7 +67,7 @@ A browser tab opens at http://localhost:3000. Keep the black window open while u
 `fields`: display_name, company_name, email, phone, addr_line1, addr_line2, city, state,
 postal_code, country, currency, notes.
 
-### For the job log (app role `JobLog`)
+### For other LABS apps (app roles `JobLog` and `Billing`)
 
 The job log signs in with its own Entra app identity and the `JobLog` app role. It can call
 only these; every other page and action needs a person signed in.
@@ -75,6 +75,8 @@ only these; every other page and action needs a person signed in.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/register/customers?q=&inactive=1` | `[{id, name, active}]`. id is the Register ID; active = active in any file |
+| GET | `/api/register/customers?files=1` | Billing: adds `files: {company: {qb_id, display_name, active}}` |
+| POST | `/api/sync` | Billing: body `{company?}`. Refresh from QuickBooks when an ID looks stale |
 | GET | `/api/register/similar?name=` | Near-duplicate names, best first: `[{id, name, active, exact, score}]`, one per customer |
 | POST | `/api/register/requests` | Body `{company, fields, requested_by, job_ref?}`. 201 `{request_id, status}`. 409 `{code:"exists", register_id}` or `{code:"pending", request_id}` |
 | GET | `/api/register/requests?ids=1,2` | Up to 100. `[{request_id, status, register_id, merged, note, decided_at, job_ref}]`; status is pending, approved, rejected or not_found |

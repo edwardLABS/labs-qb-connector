@@ -142,9 +142,10 @@ def search(q="", company=None, include_inactive=False, limit=200):
     return list(grouped.values())[:limit]
 
 
-def register_list(q="", include_inactive=False):
+def register_list(q="", include_inactive=False, with_files=False):
     """The shared customer list for other LABS apps: [{id, name, active}], by name.
-    active = active in at least one QuickBooks file."""
+    active = active in at least one QuickBooks file. with_files adds
+    files: {company: {qb_id, display_name, active}} for each file the customer is in."""
     sql = ("SELECT c.id, c.name, MAX(q.active) AS active FROM customers c"
            " JOIN qb_customers q ON q.customer_id = c.id GROUP BY c.id, c.name ORDER BY lower(c.name), c.id")
     needle = (q or "").strip().lower()
@@ -153,6 +154,14 @@ def register_list(q="", include_inactive=False):
         active = bool(r["active"])
         if (active or include_inactive) and needle in r["name"].lower():
             out.append({"id": r["id"], "name": r["name"], "active": active})
+    if with_files and out:
+        by_id = {c["id"]: {**c, "files": {}} for c in out}
+        for f in db.rows("SELECT customer_id, company, qb_id, display_name, active FROM qb_customers"):
+            c = by_id.get(f["customer_id"])
+            if c is not None:
+                c["files"][f["company"]] = {"qb_id": f["qb_id"], "display_name": f["display_name"],
+                                            "active": bool(f["active"])}
+        out = list(by_id.values())
     return out
 
 
