@@ -282,6 +282,7 @@ const describe = e => {
   return ({
     connected: `Connected to QuickBooks company "${d.qb_company_name || d.realm_id}"`,
     sync: `Synced ${d.customers} customers`,
+    relinked: `Switched from QuickBooks company "${d.old_qb_company_name || d.old_realm_id}"; its old records were cleared`,
     request_created: `Requested new customer "${d.name}"`,
     request_approved: `Approved "${d.name}" and created it in QuickBooks (ID ${d.qb_id})`,
     request_rejected: `Rejected "${d.name}"${d.note ? ": " + d.note : ""}`,

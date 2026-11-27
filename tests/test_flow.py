@@ -208,6 +208,22 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(maersk), 1)
         self.assertEqual({f["company"] for f in maersk[0]["files"]}, {"labs", "labs-sg", "labs-3"})
 
+        # relinking a file to a different QuickBooks company forgets the old records, whose IDs
+        # mean nothing there, and relinks customers by name so Register IDs carry over
+        maersk_id = maersk[0]["id"]
+        old_shell = next(f for f in call("/api/customers?q=shell")[1][0]["files"])
+        fake.realms["444"] = {"name": "Sandbox Singapore", "customers": {}}
+        fake.realms["444"]["customers"][old_shell["qb_id"]] = {          # same ID, different customer
+            "Id": old_shell["qb_id"], "SyncToken": "0", "Active": True, "DisplayName": "Maersk Oil Trading Inc"}
+        self.assertEqual(connect("labs-3", "444")[0], 302)
+        self.assertEqual(call("/api/customers?q=shell")[1], [])
+        self.assertEqual(call("/api/sync", {"company": "labs-3", "actor": "Ed"})[1][0]["customers"], 1)
+        maersk = call("/api/customers?q=maersk")[1]
+        self.assertEqual((len(maersk), maersk[0]["id"]), (1, maersk_id))
+        self.assertIn("labs-3", {f["company"] for f in maersk[0]["files"]})
+        self.assertEqual(call("/api/customers?q=shell")[1], [])
+        self.assertTrue(any(e["action"] == "relinked" for e in call("/api/log")[1]))
+
         # safety: other sites cannot post, unknown routes 404, bad state rejected, log filled
         self.assertEqual(call("/api/sync", {}, {"Origin": "https://evil.example"})[0], 403)
         self.assertEqual(call("/api/nope")[0], 404)

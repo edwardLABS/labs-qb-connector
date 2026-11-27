@@ -116,6 +116,15 @@ def complete_sign_in(state, code, realm_id, actor=None):
 
     data = _token_request({"grant_type": "authorization_code", "code": code,
                            "redirect_uri": config.REDIRECT_URI})
+    before = db.row("SELECT realm_id, qb_company_name FROM connections WHERE company = ?", (company,))
+    if before and before["realm_id"] != realm_id:
+        # Linked to a different QuickBooks company (e.g. sandbox to real file): the old records'
+        # IDs mean nothing in the new company, and could collide with its IDs. Forget them; the
+        # next sync relinks customers by name, so their Register IDs carry over.
+        db.run("DELETE FROM qb_customers WHERE company = ?", (company,))
+        db.log("relinked", actor=actor, company=company,
+               detail={"old_realm_id": before["realm_id"], "old_qb_company_name": before["qb_company_name"],
+                       "new_realm_id": realm_id})
     db.run(
         "INSERT INTO connections (company, realm_id, access_token, access_expires_at,"
         " refresh_token, refresh_expires_at, connected_at) VALUES (?,?,?,?,?,?,?)"
