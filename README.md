@@ -76,6 +76,7 @@ only these; every other page and action needs a person signed in.
 |---|---|---|
 | GET | `/api/register/customers?q=&inactive=1` | `[{id, name, active}]`. id is the Register ID; active = active in any file |
 | GET | `/api/register/customers?files=1` | Billing: adds `files: {company: {qb_id, display_name, active}}` |
+| GET | `/api/register/companies` | Billing: `[{company, realm_id}]` in settings order; realm_id is null if not connected |
 | POST | `/api/sync` | Billing: body `{company?}`. Refresh from QuickBooks when an ID looks stale |
 | GET | `/api/register/similar?name=` | Near-duplicate names, best first: `[{id, name, active, exact, score}]`, one per customer |
 | POST | `/api/register/requests` | Body `{company, fields, requested_by, job_ref?}`. 201 `{request_id, status}`. 409 `{code:"exists", register_id}` or `{code:"pending", request_id}` |

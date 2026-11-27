@@ -89,6 +89,13 @@ def _get(path, q, environ):
         if with_files and user.service:
             user.require(auth.BILLING)
         return customers.register_list(q.get("q", ""), q.get("inactive") == "1", with_files)
+    if path == "/api/register/companies":
+        # Which QuickBooks company each file key is linked to, so other apps can check they
+        # are talking to the same company before writing to it.
+        if user.service:
+            user.require(auth.BILLING)
+        linked = {c["company"]: c["realm_id"] for c in db.rows("SELECT company, realm_id FROM connections")}
+        return [{"company": key, "realm_id": linked.get(key)} for key in config.COMPANIES]
     if path == "/api/register/similar":
         return customers.register_similar(q.get("name", ""))
     if path == "/api/register/requests":

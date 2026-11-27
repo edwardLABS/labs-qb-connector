@@ -204,6 +204,11 @@ class Hosted(unittest.TestCase):
         self.assertEqual(call("/api/register/customers?files=1", headers=JOBLOG)[0], 403)
         self.assertEqual(call("/api/register/customers?files=1", headers=TECH)[0], 200)
         self.assertEqual(call("/api/register/similar?name=vitol", headers=BILLING)[0], 200)
+        status, companies, _ = call("/api/register/companies", headers=BILLING)
+        self.assertEqual((status, companies), (200, [{"company": "labs", "realm_id": "111"},
+                                                     {"company": "labs-sg", "realm_id": "222"}]))
+        self.assertEqual(call("/api/register/companies", headers=JOBLOG)[0], 403)
+        self.assertEqual(call("/api/register/companies", headers=TECH)[0], 200)
         status, synced, _ = call("/api/sync", {"company": "labs"}, BILLING)
         self.assertEqual((status, synced[0]["company"]), (200, "labs"))
         self.assertEqual(call("/api/sync", {}, JOBLOG)[0], 403)

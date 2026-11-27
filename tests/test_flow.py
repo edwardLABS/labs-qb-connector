@@ -94,6 +94,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(call("/api/customers")[1]), 3)            # inactive hidden
         self.assertEqual(len(call("/api/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/register/customers")[1]), 3)
+        self.assertEqual([c["company"] for c in call("/api/register/companies")[1]], ["labs", "labs-sg"])
         self.assertEqual(len(call("/api/register/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/customers?company=labs-sg")[1]), 2)
 
