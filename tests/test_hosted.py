@@ -196,7 +196,7 @@ class Hosted(unittest.TestCase):
         status, withfiles, _ = call("/api/register/customers?files=1&q=vitol", headers=BILLING)
         self.assertEqual(status, 200, withfiles)
         self.assertEqual(set(withfiles[0]["files"]), {"labs", "labs-sg"})
-        self.assertEqual(set(withfiles[0]["files"]["labs"]), {"qb_id", "display_name", "active"})
+        self.assertEqual(set(withfiles[0]["files"]["labs"]), {"qb_id", "display_name", "active", "currency"})
         for c in call("/api/register/customers?files=1&inactive=1", headers=BILLING)[1]:   # matches the stored records
             stored = {r["company"]: r["qb_id"] for r in
                       db.rows("SELECT company, qb_id FROM qb_customers WHERE customer_id=?", (c["id"],))}

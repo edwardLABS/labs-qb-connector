@@ -24,6 +24,7 @@ def status(user):
         count = db.row("SELECT COUNT(*) AS n FROM qb_customers WHERE company=? AND active=1", (key,))["n"]
         files.append({
             "company": key, "label": label, "connected": bool(c),
+            "default_currency": config.DEFAULT_CURRENCIES.get(key),
             "qb_company_name": c and c["qb_company_name"], "realm_id": c and c["realm_id"],
             "last_sync_at": c and c["last_sync_at"], "active_customers": count,
         })

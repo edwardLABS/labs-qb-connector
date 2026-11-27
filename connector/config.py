@@ -46,6 +46,12 @@ def _companies(text):
 
 COMPANIES = _companies(get("COMPANIES", DEFAULT_COMPANIES))
 
+# Currency given to new customers in a file when the request leaves it blank, as key=CODE pairs.
+# labs-sg keeps its books in SGD with Multicurrency on, but bills customers in USD; a blank
+# currency there would mean SGD, which QuickBooks never lets you change afterwards.
+DEFAULT_CURRENCIES = {k: v.upper() for k, v in
+                      _companies(get("DEFAULT_CURRENCIES", "labs-sg=USD")).items() if k in COMPANIES}
+
 CLIENT_ID = get("CLIENT_ID")
 CLIENT_SECRET = get("CLIENT_SECRET")
 ENVIRONMENT = get("ENVIRONMENT", "sandbox").lower()

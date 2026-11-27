@@ -83,7 +83,7 @@
         <label>State / province <input name="state"></label>
         <label>Postal code <input name="postal_code"></label>
         <label>Country <input name="country"></label>
-        <label>Currency (blank = file default) <input name="currency" maxlength="3" placeholder="USD, SGD"></label>
+        <label>Currency <input name="currency" maxlength="3" placeholder="USD, SGD"><span class="muted" id="curHint"></span></label>
         <label>Notes for accounting <input name="notes"></label>
       </div>
       <div id="similar"></div>
@@ -166,8 +166,17 @@ async function loadStatus() {
   if (!$("reqForm").company.options.length) {
     $("reqForm").company.innerHTML = options;
     $("qCompany").insertAdjacentHTML("beforeend", options);
+    setCurrencyDefault();
   }
 }
+const fileDefault = key => (state.files.find(f => f.company === key) || {}).default_currency || "";
+// Fill in the file's billing currency; it can never be changed in QuickBooks afterwards.
+function setCurrencyDefault() {
+  const form = $("reqForm"), cur = fileDefault(form.company.value);
+  form.currency.value = cur;
+  $("curHint").textContent = cur ? ` ${cur} unless told otherwise. Can't be changed later in QuickBooks.` : " Blank = the file's home currency.";
+}
+$("reqForm").company.addEventListener("change", setCurrencyDefault);
 
 $("files").addEventListener("click", async e => {
   const key = e.target.dataset.sync;
@@ -189,7 +198,8 @@ async function loadResults() {
     list.map(c => c.files.map((f, i) => `<tr>
       <td>${i ? "" : `<b>${esc(c.name)}</b><div class="muted">Register ID ${c.id}</div>`}</td>
       <td><span class="tag ${f.active ? "" : "off"}">${esc(f.company_label)}</span>
-          <div class="muted">${esc(f.full_name && f.full_name !== c.name ? f.full_name : "")} ${esc(f.currency || "")}</div></td>
+          <div class="muted">${esc(f.full_name && f.full_name !== c.name ? f.full_name : "")} ${esc(f.currency || "")}</div>
+          ${fileDefault(f.company) && f.currency && f.currency !== fileDefault(f.company) ? `<span class="tag" style="background:var(--warnbg);color:var(--warn)">${esc(f.currency)}, not ${esc(fileDefault(f.company))}</span>` : ""}</td>
       <td>${esc(f.email)}</td><td>${esc(f.phone)}</td>
       <td>${can("Approver") ? `<button class="${f.active ? "danger" : "ghost"}" data-company="${esc(f.company)}" data-id="${esc(f.qb_id)}" data-active="${f.active ? 0 : 1}" data-name="${esc(f.display_name)}">${f.active ? "Make inactive" : "Reactivate"}</button>` : ""}</td>
     </tr>`).join("")).join("")
@@ -227,7 +237,7 @@ $("reqForm").addEventListener("submit", async e => {
   const company = fields.company; delete fields.company;
   try {
     await call("/api/requests", { company, fields, actor: actor() });
-    e.target.reset(); $("similar").innerHTML = "";
+    e.target.reset(); setCurrencyDefault(); $("similar").innerHTML = "";
     $("reqMsg").innerHTML = `<span style="color:var(--ok)">Request sent.</span>`;
     await refresh();
   } catch (err) { $("reqMsg").innerHTML = `<span style="color:var(--bad)">${esc(err.message)}</span>`; }

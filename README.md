@@ -5,7 +5,12 @@ Manages customers across any number of QuickBooks Online files. The list is the
 
     COMPANIES=labs=LA Bunker Surveyors;labs-sg=LA Singapore Bunker Surveyors
 
-Add a file by adding a pair, then restart and click Connect for it. Never change a key
+Add a file by adding a pair, then restart and click Connect for it.
+
+New customers in a file get a default currency when the request leaves it blank, set by
+`DEFAULT_CURRENCIES` (`QB_DEFAULT_CURRENCIES` when hosted), default `labs-sg=USD`: the
+Singapore file keeps its books in SGD but bills in USD, and QuickBooks never allows changing
+a customer's currency. Search results flag any customer in that file with another currency. Never change a key
 once used; the job register stores it.
 
 It runs on one computer and is reachable only from that computer. It is a test build for
@@ -75,7 +80,7 @@ only these; every other page and action needs a person signed in.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/register/customers?q=&inactive=1` | `[{id, name, active}]`. id is the Register ID; active = active in any file |
-| GET | `/api/register/customers?files=1` | Billing: adds `files: {company: {qb_id, display_name, active}}` |
+| GET | `/api/register/customers?files=1` | Billing: adds `files: {company: {qb_id, display_name, active, currency}}` |
 | GET | `/api/register/companies` | Billing: `[{company, realm_id}]` in settings order; realm_id is null if not connected |
 | POST | `/api/sync` | Billing: body `{company?}`. Refresh from QuickBooks when an ID looks stale |
 | GET | `/api/register/similar?name=` | Near-duplicate names, best first: `[{id, name, active, exact, score}]`, one per customer |

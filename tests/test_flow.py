@@ -95,6 +95,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(call("/api/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/register/customers")[1]), 3)
         self.assertEqual([c["company"] for c in call("/api/register/companies")[1]], list(config.COMPANIES))
+
         self.assertEqual(len(call("/api/register/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/customers?company=labs-sg")[1]), 2)
 
@@ -184,6 +185,19 @@ class Flow(unittest.TestCase):
         call("/api/sync", {"company": "labs", "actor": "Ed"})
         after = call("/api/customers?q=chevron%20products%20company")[1][0]
         self.assertEqual((after["id"], after["name"]), (before, "Chevron Products Company"))
+
+        # labs-sg bills in USD: a blank currency there becomes USD; other files and explicit values are kept
+        files = {f["company"]: f for f in call("/api/status")[1]["files"]}
+        self.assertEqual((files["labs-sg"]["default_currency"], files["labs"]["default_currency"]), ("USD", None))
+        cur = lambda company, name, **extra: call("/api/requests", {"company": company, "actor": "Ed",
+                                                  "fields": {"display_name": name, **extra}})[1]
+        sg_blank, sg_sgd, us_blank = cur("labs-sg", "Cur Test A"), cur("labs-sg", "Cur Test B", currency="sgd"), cur("labs", "Cur Test C")
+        self.assertEqual((sg_blank["fields"]["currency"], sg_sgd["fields"]["currency"], us_blank["fields"].get("currency")),
+                         ("USD", "sgd", None))
+        approved = call(f"/api/requests/{sg_blank['id']}/approve", {"actor": "Ed"})[1]
+        self.assertEqual(fake.realms["222"]["customers"][approved["request"]["qb_id"]]["CurrencyRef"], {"value": "USD"})
+        for r in (sg_sgd, us_blank):
+            call(f"/api/requests/{r['id']}/reject", {"actor": "Ed"})
 
         # expired access token: refreshed automatically, new refresh token kept
         old = db.row("SELECT refresh_token FROM connections WHERE company='labs'")["refresh_token"]

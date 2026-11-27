@@ -156,11 +156,11 @@ def register_list(q="", include_inactive=False, with_files=False):
             out.append({"id": r["id"], "name": r["name"], "active": active})
     if with_files and out:
         by_id = {c["id"]: {**c, "files": {}} for c in out}
-        for f in db.rows("SELECT customer_id, company, qb_id, display_name, active FROM qb_customers"):
+        for f in db.rows("SELECT customer_id, company, qb_id, display_name, active, currency FROM qb_customers"):
             c = by_id.get(f["customer_id"])
             if c is not None:
                 c["files"][f["company"]] = {"qb_id": f["qb_id"], "display_name": f["display_name"],
-                                            "active": bool(f["active"])}
+                                            "active": bool(f["active"]), "currency": f["currency"]}
         out = list(by_id.values())
     return out
 
@@ -219,6 +219,8 @@ def _request_view(r):
 def create_request(company, fields, requested_by, job_ref=None, via=None):
     _check_company(company)
     fields = _clean(fields)
+    if not fields.get("currency") and config.DEFAULT_CURRENCIES.get(company):
+        fields["currency"] = config.DEFAULT_CURRENCIES[company]
     if not fields.get("display_name"):
         raise QBError("Customer name is required.")
     if not (requested_by or "").strip():
