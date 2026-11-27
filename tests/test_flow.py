@@ -29,7 +29,7 @@ os.environ.update({
     "QB_COMPANIES": "labs=LA Bunker Surveyors; labs-sg=LA Singapore Bunker Surveyors;labs-3=Third File",
 })
 
-from connector import db  # noqa: E402
+from connector import config, db  # noqa: E402
 from run import serve  # noqa: E402
 
 server = serve(port=0)
@@ -94,7 +94,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(len(call("/api/customers")[1]), 3)            # inactive hidden
         self.assertEqual(len(call("/api/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/register/customers")[1]), 3)
-        self.assertEqual([c["company"] for c in call("/api/register/companies")[1]], ["labs", "labs-sg"])
+        self.assertEqual([c["company"] for c in call("/api/register/companies")[1]], list(config.COMPANIES))
         self.assertEqual(len(call("/api/register/customers?inactive=1")[1]), 4)
         self.assertEqual(len(call("/api/customers?company=labs-sg")[1]), 2)
 
