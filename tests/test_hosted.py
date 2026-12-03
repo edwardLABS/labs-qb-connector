@@ -227,6 +227,15 @@ class Hosted(unittest.TestCase):
                                                      {"company": "labs-sg", "realm_id": "222"}]))
         self.assertEqual(call("/api/register/companies", headers=JOBLOG)[0], 403)
         self.assertEqual(call("/api/register/companies", headers=TECH)[0], 200)
+        # QuickBooks Locations of labs-sg for the job log: active only, sorted, cached
+        status, locs, _ = call("/api/register/locations?company=labs-sg", headers=JOBLOG)
+        self.assertEqual((status, locs), (200, [{"id": "2", "name": "Korea"}, {"id": "1", "name": "Singapore"}]))
+        before = fake.department_queries
+        self.assertEqual(call("/api/register/locations", headers=BILLING)[1], locs)   # labs-sg is the default
+        self.assertEqual(call("/api/register/locations", headers=TECH)[0], 200)
+        self.assertEqual(fake.department_queries, before)
+        self.assertEqual(call("/api/register/locations", headers=as_app("other-app"))[0], 401)
+        self.assertEqual(call("/api/register/locations?company=nope", headers=JOBLOG)[0], 400)
         status, synced, _ = call("/api/sync", {"company": "labs"}, BILLING)
         self.assertEqual((status, synced[0]["company"]), (200, "labs"))
         self.assertEqual(call("/api/sync", {}, JOBLOG)[0], 403)

@@ -24,6 +24,11 @@ class FakeIntuit:
             for n in names:
                 self.add(realm, {"DisplayName": n})
         self.realms["111"]["customers"]["3"]["Active"] = False
+        self.realms["222"]["departments"] = [
+            {"Id": "1", "Name": "Singapore", "FullyQualifiedName": "Singapore", "Active": True},
+            {"Id": "2", "Name": "Korea", "FullyQualifiedName": "Korea", "Active": True},
+            {"Id": "3", "Name": "Old Place", "FullyQualifiedName": "Old Place", "Active": False}]
+        self.department_queries = 0
 
     def add(self, realm, body):
         c = {"Id": str(self.next_id), "SyncToken": "0", "Active": True,
@@ -105,6 +110,11 @@ class FakeIntuit:
                 q = urllib.parse.parse_qs(url.query)["query"][0]
                 start = int(re.search(r"STARTPOSITION (\d+)", q).group(1))
                 size = int(re.search(r"MAXRESULTS (\d+)", q).group(1))
+                if "from Department" in q:
+                    fake.department_queries += 1
+                    deps = [d for d in fake.realms[realm].get("departments", [])
+                            if d["Active"] or "Active = true" not in q][start - 1:start - 1 + size]
+                    return self.out(200, {"QueryResponse": {"Department": deps} if deps else {}})
                 everyone = list(fake.realms[realm]["customers"].values())
                 if "Active in (true, false)" not in q:
                     everyone = [c for c in everyone if c["Active"]]

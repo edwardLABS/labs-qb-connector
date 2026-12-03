@@ -6,6 +6,7 @@ import html
 import json
 import pathlib
 import re
+import time
 import threading
 import urllib.parse
 
@@ -126,6 +127,27 @@ def _public_page(path):
         f"<p style='color:#666;font-size:14px'>Last updated 3 December 2026.</p>").encode(), "text/html")
 
 
+_location_cache = {}
+LOCATION_CACHE_SECONDS = 300
+
+
+def _locations(company):
+    if company not in config.COMPANIES:
+        raise QBError(f"Unknown QuickBooks file \"{company}\".")
+    link = db.row("SELECT realm_id FROM connections WHERE company = ?", (company,))
+    if not link:
+        raise QBError(f"The {company} QuickBooks file is not connected.", code="not_connected", status=409)
+    key = (company, link["realm_id"])
+    hit = _location_cache.get(key)
+    if hit and time.time() - hit[0] < LOCATION_CACHE_SECONDS:
+        return hit[1]
+    rows = intuit.query_all(company, "Department", "where Active = true")
+    found = sorted(({"id": str(d["Id"]), "name": d.get("FullyQualifiedName") or d.get("Name") or ""}
+                    for d in rows), key=lambda d: d["name"].lower())
+    _location_cache[key] = (time.time(), found)
+    return found
+
+
 def _get(path, q, environ):
     if path in PUBLIC_PAGES:   # public: Intuit's app listing links to these
         raise _public_page(path)
@@ -145,6 +167,12 @@ def _get(path, q, environ):
         return [{"company": key, "realm_id": linked.get(key)} for key in config.COMPANIES]
     if path == "/api/register/similar":
         return customers.register_similar(q.get("name", ""))
+    if path == "/api/register/locations":
+        # Active QuickBooks Locations of one file (labs-sg by default) so the job log can
+        # offer the same list a labs-sg invoice uses. Read straight from QuickBooks, cached briefly.
+        if user.service and not (user.roles & {auth.JOBLOG, auth.BILLING}):
+            user.require(auth.JOBLOG)
+        return _locations(q.get("company") or "labs-sg")
     if path == "/api/register/requests":
         user.require(auth.JOBLOG)
         try:
