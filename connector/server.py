@@ -123,7 +123,7 @@ def _public_page(path):
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         f"<title>{html.escape(title)} - LABS QuickBooks Connector</title>"
         f"<body style='font-family:system-ui;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.5'>"
-        f"<h1 style='font-size:24px'>{html.escape(title)}</h1><p><b>LABS QuickBooks Connector</b></p>{body}"
+        f"<h1 style='font-size:24px'>{html.escape(title)}</h1><p><b>LABS QuickBooks Connector V1.0</b></p>{body}"
         f"<p style='color:#666;font-size:14px'>Last updated 3 December 2026.</p>").encode(), "text/html")
 
 
