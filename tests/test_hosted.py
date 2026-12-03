@@ -96,7 +96,10 @@ def call(path, body=None, headers=None):
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with opener.open(req) as r:
-            return r.status, json.loads(r.read() or b"null"), r.headers
+            raw = r.read()
+            if r.headers.get_content_type() == "text/html":
+                return r.status, raw.decode(), r.headers
+            return r.status, json.loads(raw or b"null"), r.headers
     except urllib.error.HTTPError as e:
         raw = e.read()
         try:
@@ -116,6 +119,11 @@ def connect(company, realm, who):
 
 class Hosted(unittest.TestCase):
     def test_everything_in_order(self):
+        # the privacy policy and terms are public (Intuit's app listing links to them)
+        for path in ("/privacy", "/terms"):
+            status, body, headers = call(path)
+            self.assertEqual(status, 200, path)
+            self.assertIn("Los Angeles Bunker Surveyors", body if isinstance(body, str) else "")
         # nobody gets in without Microsoft 365 sign-in
         for path in ("/", "/api/status", "/api/customers", "/connect/labs"):
             self.assertEqual(call(path)[0], 401, path)
@@ -166,6 +174,16 @@ class Hosted(unittest.TestCase):
         # token refresh round-trips through encryption
         fake.valid_tokens.clear()
         self.assertEqual(call("/api/sync", {"company": "labs"}, MONICA)[0], 200)
+
+        # a QuickBooks error reaches the user and is kept in the log with Intuit's reference
+        fake.add("111", {"DisplayName": "Hidden Co"})          # in QuickBooks, not yet synced
+        status, req2, _ = call("/api/requests", {"company": "labs", "fields": {"display_name": "Hidden Co"}}, TECH)
+        status, err, _ = call(f"/api/requests/{req2['id']}/approve", {}, MONICA)
+        self.assertEqual(status, 400)
+        self.assertIn("Hidden Co", err["error"])
+        logged = [e for e in call("/api/log", headers=ED)[1] if e["action"] == "qb_error"]
+        self.assertEqual((logged[0]["detail"]["code"], logged[0]["detail"]["intuit_tid"]), ("6240", "tid-test-123"))
+        call(f"/api/requests/{req2['id']}/reject", {}, MONICA)
 
         # the log records the signed-in account, not anything typed
         actors = {e["action"]: e["actor"] for e in call("/api/log", headers=ED)[1]}

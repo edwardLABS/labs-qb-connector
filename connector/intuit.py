@@ -41,14 +41,25 @@ class QBError(Exception):
 
 
 def _http(method, url, headers, data=None):
+    """Returns (status, body, intuit_tid). intuit_tid is Intuit's id for the call, for support."""
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.status, resp.read()
+            return resp.status, resp.read(), resp.headers.get("intuit_tid")
     except urllib.error.HTTPError as err:
-        return err.code, err.read()
+        return err.code, err.read(), err.headers.get("intuit_tid") if err.headers else None
     except (urllib.error.URLError, TimeoutError) as err:
+        _log_error(None, "network", None, None, str(getattr(err, "reason", err)), None)
         raise QBError(f"Could not reach QuickBooks: {getattr(err, 'reason', err)}")
+
+
+def _log_error(company, call, status, code, message, tid):
+    """Keep every QuickBooks error in the activity log, with Intuit's intuit_tid for support."""
+    try:
+        db.log("qb_error", company=company, detail={
+            "call": call, "status": status, "code": code, "message": message, "intuit_tid": tid})
+    except Exception:  # logging must never hide the original error
+        pass
 
 
 def _json(raw):
@@ -80,13 +91,15 @@ def authorize_url(company):
 
 def _token_request(form):
     basic = base64.b64encode(f"{config.CLIENT_ID}:{config.CLIENT_SECRET}".encode()).decode()
-    status, raw = _http("POST", config.TOKEN_URL, {
+    status, raw, tid = _http("POST", config.TOKEN_URL, {
         "Authorization": "Basic " + basic,
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
     }, urllib.parse.urlencode(form).encode())
     data = _json(raw)
     if status != 200 or "access_token" not in data:
+        _log_error(None, "token " + form.get("grant_type", ""), status, data.get("error"),
+                   data.get("error_description") or data.get("error"), tid)
         raise QBError(data.get("error_description") or data.get("error")
                       or f"QuickBooks sign-in failed (HTTP {status}).",
                       code=data.get("error"), status=status)
@@ -177,7 +190,7 @@ def api(company, method, path, params=None, body=None, _retried=False):
     if body is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode()
-    status, raw = _http(method, url, headers, data)
+    status, raw, tid = _http(method, url, headers, data)
     if status == 401 and not _retried:
         _access_token(company, force=True)
         return api(company, method, path, params, body, _retried=True)
@@ -188,6 +201,9 @@ def api(company, method, path, params=None, body=None, _retried=False):
         first = errors[0]
         message = first.get("Detail") or first.get("detail") or first.get("Message") \
             or first.get("message") or f"QuickBooks returned an error (HTTP {status})."
+        _log_error(company, f"{method} {path.split('?')[0]}", status, str(first.get("code", "")), message, tid)
+        if tid:
+            message += f" (QuickBooks reference {tid})"
         raise QBError(message, code=str(first.get("code", "")), status=status)
     return payload
 

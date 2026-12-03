@@ -82,7 +82,53 @@ def _same_origin(environ):
     return urllib.parse.urlparse(origin).netloc == environ.get("HTTP_HOST", "")
 
 
+OPERATOR = "Los Angeles Bunker Surveyors, Inc., 214 N. Marine Ave., Wilmington, CA 90744, USA"
+
+PUBLIC_PAGES = {
+    "/privacy": ("Privacy policy", [
+        "The LABS QuickBooks Connector is an internal tool run by " + OPERATOR + " (\"LABS\"). "
+        "Only LABS staff can sign in, with their LABS Microsoft 365 accounts.",
+        "What it reads and stores: customer records (name, contact person, email, phone, addresses, "
+        "currency, active status and QuickBooks ID) from the LABS QuickBooks Online companies, requests "
+        "for new customers made by LABS staff, the name of the staff member who made or approved each "
+        "change, and the QuickBooks sign-in tokens needed to stay connected.",
+        "Why: so LABS staff without QuickBooks access can check whether a customer exists and ask for "
+        "one to be added, and so the LABS job log and billing apps use the same customer list.",
+        "Where: in a database in Microsoft Azure (United States), reachable only by LABS apps. "
+        "QuickBooks sign-in tokens are encrypted. All traffic uses HTTPS.",
+        "Sharing: LABS does not sell or share this data with anyone. It is used only by LABS and its "
+        "own apps.",
+        "Keeping and deleting: customer records stay while the QuickBooks company is connected. "
+        "Disconnecting the app from QuickBooks stops all access; LABS can delete the stored data on request.",
+        "Questions: write to LABS at the address above.",
+    ]),
+    "/terms": ("End-user licence agreement", [
+        "The LABS QuickBooks Connector is an internal tool of " + OPERATOR + " (\"LABS\"), "
+        "for use only by LABS staff and only for LABS business.",
+        "Using it, you agree to use it only to look up, request and approve LABS customers in the LABS "
+        "QuickBooks Online companies, to keep your sign-in to yourself, and not to copy data out of it "
+        "for any other purpose.",
+        "LABS may change, suspend or stop the tool at any time. It is provided as is, without warranty.",
+        "QuickBooks is a trademark of Intuit Inc. This tool is not made or endorsed by Intuit.",
+        "Questions: write to LABS at the address above.",
+    ]),
+}
+
+
+def _public_page(path):
+    title, paras = PUBLIC_PAGES[path]
+    body = "".join(f"<p>{html.escape(p)}</p>" for p in paras)
+    return Response(200, (
+        f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        f"<title>{html.escape(title)} - LABS QuickBooks Connector</title>"
+        f"<body style='font-family:system-ui;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.5'>"
+        f"<h1 style='font-size:24px'>{html.escape(title)}</h1><p><b>LABS QuickBooks Connector</b></p>{body}"
+        f"<p style='color:#666;font-size:14px'>Last updated 3 December 2026.</p>").encode(), "text/html")
+
+
 def _get(path, q, environ):
+    if path in PUBLIC_PAGES:   # public: Intuit's app listing links to these
+        raise _public_page(path)
     user = auth.current_user(environ)
     # Read-only lists other LABS apps (the job log) use. Any signed-in person may read them too.
     if path == "/api/register/customers":
@@ -211,6 +257,10 @@ def app(environ, start_response):
             result = Response(code, json.dumps({"error": err.message, "code": err.code}).encode())
     except Exception as err:  # keep serving and say what went wrong
         environ["wsgi.errors"].write(f"Unexpected error on {method} {path}: {err!r}\n")
+        try:
+            db.log("app_error", detail={"call": f"{method} {path}", "message": repr(err)[:500]})
+        except Exception:
+            pass
         result = Response(500, json.dumps({"error": "Unexpected error. It has been logged."}).encode())
 
     reasons = {200: "OK", 201: "Created", 302: "Found", 400: "Bad Request", 401: "Unauthorized",

@@ -52,6 +52,7 @@ class FakeIntuit:
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
+                self.send_header("intuit_tid", "tid-test-123")
                 self.end_headers()
                 self.wfile.write(data)
 

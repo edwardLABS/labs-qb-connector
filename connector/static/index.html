@@ -102,6 +102,8 @@
     <h2>Activity</h2>
     <div class="scroll"><table id="log"></table></div>
   </section>
+  <p class="muted" style="font-size:13px">Need help, or something not working? Contact Ed (LABS QuickBooks admin) and mention any "QuickBooks reference" shown in the error.
+    <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
 </main>
 
 <script>
@@ -300,6 +302,8 @@ const describe = e => {
     customer_updated: `Updated customer ${d.qb_id}`,
     customer_deactivated: `Made customer ${d.qb_id} inactive`,
     customer_reactivated: `Reactivated customer ${d.qb_id}`,
+    qb_error: `QuickBooks error (${d.call || ""}${d.status ? ", HTTP " + d.status : ""}): ${d.message || ""}${d.intuit_tid ? " [ref " + d.intuit_tid + "]" : ""}`,
+    app_error: `App error (${d.call || ""}): ${d.message || ""}`,
   })[e.action] || e.action;
 };
 async function loadLog() {
