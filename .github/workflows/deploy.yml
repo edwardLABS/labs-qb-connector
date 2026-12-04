@@ -132,20 +132,22 @@ jobs:
         with:
           app-name: ${{ env.WEBAPP }}
           package: app.zip
-      - name: Check no old server-side build is left (it would be started instead of this one)
+      - name: Remove any old server-side build (it would be started instead of this one)
         run: |
           T=$(az account get-access-token --query accessToken -o tsv)
           V="https://$WEBAPP.scm.azurewebsites.net/api/vfs/site/wwwroot"
-          C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/oryx-manifest.toml" || true)
-          echo "oryx-manifest.toml: HTTP $C"
-          [ "$C" = 404 ] || { echo "Old build manifest is still in wwwroot; not restarting."; exit 1; }
-          # Without the manifest Azure ignores the old packed build, but remove it so nothing can pick it up.
-          C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/output.tar.zst" || true)
-          echo "output.tar.zst: HTTP $C"
-          if [ "$C" = 200 ]; then
-            D=$(curl -s -o /dev/null -w '%{http_code}' -m 60 -X DELETE -H "If-Match: *" -H "Authorization: Bearer $T" "$V/output.tar.zst" || true)
-            echo "Removed old output.tar.zst: HTTP $D"
-          fi
+          # Files left by the old "build on Azure" setup. If the manifest stays, Azure starts the old
+          # packed build instead of these packages, so remove both before the restart.
+          for f in oryx-manifest.toml output.tar.zst; do
+            C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/$f" || true)
+            echo "$f: HTTP $C"
+            if [ "$C" = 200 ]; then
+              D=$(curl -s -o /dev/null -w '%{http_code}' -m 60 -X DELETE -H "If-Match: *" -H "Authorization: Bearer $T" "$V/$f" || true)
+              echo "Removed old $f: HTTP $D"
+              C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/$f" || true)
+              [ "$C" = 404 ] || { echo "Could not remove $f (HTTP $C); not restarting."; exit 1; }
+            fi
+          done
       - name: Restart (without it this app keeps serving the old code)
         run: az webapp restart -n "$WEBAPP" -g "$RESOURCE_GROUP"
       - name: Wait until the app answers
