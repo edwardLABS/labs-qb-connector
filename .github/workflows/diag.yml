@@ -38,7 +38,7 @@ jobs:
         run: |
           az webapp show -n $WEBAPP -g $RESOURCE_GROUP --query "{state:state,host:defaultHostName,usage:usageState,avail:availabilityState}" -o json
           az webapp config show -n $WEBAPP -g $RESOURCE_GROUP --query "{linux:linuxFxVersion,startup:appCommandLine,alwaysOn:alwaysOn}" -o json
-          az webapp config appsettings list -n $WEBAPP -g $RESOURCE_GROUP --query "[?starts_with(name,'SCM_') || starts_with(name,'WEBSITE') || name=='ENABLE_ORYX_BUILD'].{n:name,v:value}" -o table
+          az webapp config appsettings list -n $WEBAPP -g $RESOURCE_GROUP --query "[?starts_with(name,'SCM_') || starts_with(name,'WEBSITE') || name=='ENABLE_ORYX_BUILD' || name=='PYTHONPATH'].{n:name,v:value}" -o table
       - name: Kudu deployments and logs
         run: |
           T=$(az account get-access-token --query accessToken -o tsv)
@@ -54,9 +54,14 @@ jobs:
         if: ${{ inputs.rollback_ref != '' }}
         with:
           ref: ${{ inputs.rollback_ref }}
+      - uses: actions/setup-python@v5
+        if: ${{ inputs.rollback_ref != '' }}
+        with:
+          python-version: "3.12"
       - name: Roll back
         if: ${{ inputs.rollback_ref != '' }}
         run: |
+          pip install --disable-pip-version-check -q -r requirements.txt --target .python_packages/lib/site-packages
           zip -qr app.zip . -x '.git/*' '.github/*' 'tests/*' 'data/*' '__pycache__/*' '*/__pycache__/*' settings.txt setup-azure.sh '*.bat' '*.command'
           az webapp deploy -n $WEBAPP -g $RESOURCE_GROUP --src-path app.zip --type zip --async false
           az webapp restart -n $WEBAPP -g $RESOURCE_GROUP

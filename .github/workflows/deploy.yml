@@ -115,6 +115,18 @@ jobs:
                           az webapp config set -n "$WEBAPP" -g "$RESOURCE_GROUP" --startup-file "$NEW" -o none ;;
             *) echo "Unexpected startup command: $CMD"; exit 1 ;;
           esac
+          # A settings change restarts Azure's deploy service (Kudu). Deploying before it is back
+          # gets the deploy cancelled and run with the old "build on server" setting. Wait for it.
+          T=$(az account get-access-token --query accessToken -o tsv)
+          for i in $(seq 1 40); do
+            V=$(curl -s -m 30 -H "Authorization: Bearer $T" "https://$WEBAPP.scm.azurewebsites.net/api/settings" \
+                | python3 -c "import sys,json; print(json.load(sys.stdin).get('SCM_DO_BUILD_DURING_DEPLOYMENT',''))" 2>/dev/null || true)
+            echo "$(date -u +%T) deploy service sees SCM_DO_BUILD_DURING_DEPLOYMENT=$V"
+            [ "$V" = false ] && break
+            [ "$i" = 40 ] && { echo "Deploy service never picked up the new setting; not deploying."; exit 1; }
+            sleep 20
+          done
+          sleep 30
       - name: Deploy (Azure only unzips; no build on the server)
         uses: azure/webapps-deploy@v3
         with:
@@ -123,11 +135,17 @@ jobs:
       - name: Check no old server-side build is left (it would be started instead of this one)
         run: |
           T=$(az account get-access-token --query accessToken -o tsv)
-          for f in oryx-manifest.toml output.tar.zst; do
-            C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "https://$WEBAPP.scm.azurewebsites.net/api/vfs/site/wwwroot/$f" || true)
-            echo "$f: HTTP $C"
-            [ "$C" = 404 ] || { echo "Old build file $f is still in wwwroot; not restarting."; exit 1; }
-          done
+          V="https://$WEBAPP.scm.azurewebsites.net/api/vfs/site/wwwroot"
+          C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/oryx-manifest.toml" || true)
+          echo "oryx-manifest.toml: HTTP $C"
+          [ "$C" = 404 ] || { echo "Old build manifest is still in wwwroot; not restarting."; exit 1; }
+          # Without the manifest Azure ignores the old packed build, but remove it so nothing can pick it up.
+          C=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "Authorization: Bearer $T" "$V/output.tar.zst" || true)
+          echo "output.tar.zst: HTTP $C"
+          if [ "$C" = 200 ]; then
+            D=$(curl -s -o /dev/null -w '%{http_code}' -m 60 -X DELETE -H "If-Match: *" -H "Authorization: Bearer $T" "$V/output.tar.zst" || true)
+            echo "Removed old output.tar.zst: HTTP $D"
+          fi
       - name: Restart (without it this app keeps serving the old code)
         run: az webapp restart -n "$WEBAPP" -g "$RESOURCE_GROUP"
       - name: Wait until the app answers
