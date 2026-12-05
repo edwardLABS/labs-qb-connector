@@ -4,14 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LABS QuickBooks Connector</title>
+<script>try { if (localStorage.getItem("theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (e) {}</script>
 <style>
   :root { --ink:#1b2430; --muted:#5d6b7a; --line:#d9dee5; --bg:#f4f6f8; --card:#fff;
-          --accent:#0b5cab; --ok:#1a7f4b; --warn:#9a5b00; --warnbg:#fff4dc; --bad:#b3261e; --badbg:#fdecea; }
+          --accent:#0b5cab; --ok:#1a7f4b; --warn:#9a5b00; --warnbg:#fff4dc; --bad:#b3261e; --badbg:#fdecea;
+          --field:#fff; --fieldline:#b9c2cd; --head:#12283f; --tagbg:#e7eef7; --tagink:#0b3d73; --offbg:#eceff2;
+          --okbg:#e6f4ec; --dotoff:#b8c0cb; --onaccent:#fff; color-scheme:light; }
+  :root[data-theme="dark"] { --ink:#e3e8ee; --muted:#9aa7b4; --line:#2e3946; --bg:#10161d; --card:#18212b;
+          --accent:#5aa2f0; --ok:#5cc58c; --warn:#f0b65a; --warnbg:#3a2c12; --bad:#f2837b; --badbg:#3d1c1a;
+          --field:#0f151c; --fieldline:#3b4756; --head:#0a1622; --tagbg:#1f3550; --tagink:#bcd6f5; --offbg:#242d37;
+          --okbg:#163024; --dotoff:#55606c; --onaccent:#0b1724; color-scheme:dark; }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
-  header { background:#12283f; color:#fff; padding:14px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header { background:var(--head); color:#fff; padding:14px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
   header h1 { font-size:18px; margin:0; font-weight:600; }
   header .env { font-size:12px; padding:2px 8px; border-radius:10px; background:#ffd166; color:#3a2a00; text-transform:uppercase; letter-spacing:.04em; }
+  header .ver { font-size:12px; color:#b8c7d8; }
+  header button.theme { background:transparent; border-color:#6d849c; color:#fff; font-size:13px; padding:4px 10px; }
   header label { margin-left:auto; font-size:13px; display:flex; gap:8px; align-items:center; }
   main { max-width:1040px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:18px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
@@ -20,14 +29,14 @@
   .file { border:1px solid var(--line); border-radius:8px; padding:14px; }
   .file h3 { margin:0 0 4px; font-size:15px; }
   .muted { color:var(--muted); font-size:13px; }
-  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#b8c0cb; margin-right:6px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--dotoff); margin-right:6px; }
   .dot.on { background:var(--ok); }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
-  input, select, textarea { font:inherit; padding:7px 9px; border:1px solid #b9c2cd; border-radius:6px; background:#fff; color:var(--ink); min-width:0; }
+  input, select, textarea { font:inherit; padding:7px 9px; border:1px solid var(--fieldline); border-radius:6px; background:var(--field); color:var(--ink); min-width:0; }
   input:focus, select:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-  button, a.btn { font:inherit; padding:7px 13px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
-  button.ghost { background:#fff; color:var(--accent); }
-  button.danger { background:#fff; color:var(--bad); border-color:var(--bad); }
+  button, a.btn { font:inherit; padding:7px 13px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:var(--onaccent); cursor:pointer; text-decoration:none; display:inline-block; }
+  button.ghost { background:var(--card); color:var(--accent); }
+  button.danger { background:var(--card); color:var(--bad); border-color:var(--bad); }
   button:disabled { opacity:.5; cursor:default; }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
   .grid label { display:grid; gap:3px; font-size:13px; color:var(--muted); }
@@ -35,21 +44,22 @@
   th, td { text-align:left; padding:8px 8px; border-top:1px solid var(--line); vertical-align:top; }
   th { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); border-top:0; }
   .scroll { overflow-x:auto; }
-  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#e7eef7; color:#0b3d73; margin:0 4px 4px 0; }
-  .tag.off { background:#eceff2; color:var(--muted); text-decoration:line-through; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:var(--tagbg); color:var(--tagink); margin:0 4px 4px 0; }
+  .tag.off { background:var(--offbg); color:var(--muted); text-decoration:line-through; }
   .note { padding:10px 12px; border-radius:6px; font-size:14px; margin-top:10px; }
   .note.warn { background:var(--warnbg); color:var(--warn); }
   .note.bad { background:var(--badbg); color:var(--bad); }
-  .note.ok { background:#e6f4ec; color:var(--ok); }
+  .note.ok { background:var(--okbg); color:var(--ok); }
   .note ul { margin:4px 0 0; padding-left:18px; }
   .empty { color:var(--muted); padding:8px 0; }
 </style>
 </head>
 <body>
 <header>
-  <h1>LABS QuickBooks Connector <span style="font-size:0.55em;font-weight:normal;color:#666">V1.0</span></h1>
+  <h1>LABS QuickBooks Connector <span class="ver" id="ver">V1.01</span></h1>
   <span class="env" id="env"></span>
   <label id="who">Your name <input id="actor" placeholder="e.g. Ed" size="14"></label>
+  <button type="button" class="theme" id="themeBtn" aria-pressed="false">Dark mode</button>
 </header>
 <main>
   <div id="banner"></div>
@@ -146,8 +156,25 @@ async function call(path, body, retried) {
 }
 const note = (kind, text) => `<div class="note ${kind}">${esc(text)}</div>`;
 
+function applyTheme(theme) {
+  const dark = theme === "dark";
+  if (dark) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
+  $("themeBtn").textContent = dark ? "Light mode" : "Dark mode";
+  $("themeBtn").setAttribute("aria-pressed", String(dark));
+  try { localStorage.setItem("theme", dark ? "dark" : "light"); } catch (e) {}
+}
+$("themeBtn").addEventListener("click", async () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme(next);   // switch at once; saving to the account follows
+  try { await call("/api/me/theme", { theme: next, actor: actor() }); }
+  catch (e) { $("banner").innerHTML = note("warn", "Your Light/Dark choice could not be saved to your account: " + e.message); }
+});
+applyTheme(document.documentElement.dataset.theme || "light");
+
 async function loadStatus() {
   state = await call("/api/status");
+  if (state.version) $("ver").textContent = state.version;
+  if (state.theme && state.user.name && !loadStatus.themed) { applyTheme(state.theme); loadStatus.themed = true; }
   $("env").textContent = state.environment;
   if (state.auth_mode === "entra") $("who").textContent = "Signed in as " + state.user.name + (state.user.roles.length ? " (" + state.user.roles.join(", ") + ")" : "");
   $("banner").innerHTML = state.secret_set ? "" :

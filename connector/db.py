@@ -67,6 +67,11 @@ CREATE TABLE IF NOT EXISTS requests (
     decision_note TEXT,
     qb_id TEXT
 );
+CREATE TABLE IF NOT EXISTS user_prefs (
+    user_name TEXT PRIMARY KEY,
+    theme TEXT NOT NULL,
+    updated_at BIGINT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit_log (
     id {serial},
     at BIGINT NOT NULL,

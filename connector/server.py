@@ -17,6 +17,9 @@ STATIC = pathlib.Path(__file__).parent / "static"
 _sync_lock = threading.Lock()
 
 
+VERSION = "V1.01"   # Ed: every deploy raises this by 0.01
+
+
 def status(user):
     connections = {c["company"]: c for c in db.rows("SELECT * FROM connections")}
     files = []
@@ -31,7 +34,28 @@ def status(user):
         })
     return {"environment": config.ENVIRONMENT, "secret_set": bool(config.CLIENT_SECRET),
             "auth_mode": config.AUTH_MODE, "user": {"name": user.name, "roles": sorted(user.roles)},
-            "files": files}
+            "theme": user_theme(user.name), "version": VERSION, "files": files}
+
+
+THEMES = ("light", "dark")
+
+
+def user_theme(name):
+    """The person's saved Light/Dark choice (light until they pick)."""
+    row = db.row("SELECT theme FROM user_prefs WHERE user_name=?", ((name or "").strip().lower(),)) if name else None
+    return row["theme"] if row and row["theme"] in THEMES else "light"
+
+
+def save_theme(name, theme):
+    name = (name or "").strip().lower()
+    if theme not in THEMES:
+        raise QBError("Theme must be light or dark.")
+    if not name:
+        raise QBError("Enter your name at the top first so your choice can be saved.")
+    db.run("INSERT INTO user_prefs (user_name, theme, updated_at) VALUES (?, ?, ?) "
+           "ON CONFLICT (user_name) DO UPDATE SET theme=excluded.theme, updated_at=excluded.updated_at",
+           (name, theme, int(time.time())))
+    return {"theme": theme}
 
 
 def log_entries():
@@ -123,7 +147,7 @@ def _public_page(path):
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
         f"<title>{html.escape(title)} - LABS QuickBooks Connector</title>"
         f"<body style='font-family:system-ui;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.5'>"
-        f"<h1 style='font-size:24px'>{html.escape(title)}</h1><p><b>LABS QuickBooks Connector V1.0</b></p>{body}"
+        f"<h1 style='font-size:24px'>{html.escape(title)}</h1><p><b>LABS QuickBooks Connector {VERSION}</b></p>{body}"
         f"<p style='color:#666;font-size:14px'>Last updated 3 December 2026.</p>").encode(), "text/html")
 
 
@@ -215,6 +239,9 @@ def _post(path, environ):
         raise QBError("Requests from other sites are not allowed.", status=403)
     body = _read_body(environ)
     user = auth.current_user(environ, body.get("actor", ""))
+    if path == "/api/me/theme":
+        user.require_person()
+        return save_theme(user.name, str(body.get("theme") or ""))
     if path == "/api/register/requests":
         # The job log asks for a new customer on behalf of one of its users.
         user.require(auth.JOBLOG)

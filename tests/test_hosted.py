@@ -191,11 +191,22 @@ class Hosted(unittest.TestCase):
         self.assertEqual(actors["request_created"], "tech@labunker.com")
         self.assertEqual(actors["request_approved"], "monica@labunker.com")
 
+        # Light/Dark choice is saved per signed-in person
+        self.assertEqual(call("/api/status", headers=ED)[1]["theme"], "light")
+        self.assertEqual(call("/api/me/theme", {"theme": "dark"}, ED)[:2], (200, {"theme": "dark"}))
+        self.assertEqual(call("/api/status", headers=ED)[1]["theme"], "dark")
+        self.assertEqual(call("/api/status", headers=MONICA)[1]["theme"], "light")
+        self.assertEqual(call("/api/me/theme", {"theme": "light"}, ED)[0], 200)
+        self.assertEqual(call("/api/status", headers=ED)[1]["theme"], "light")
+        self.assertEqual(call("/api/me/theme", {"theme": "purple"}, ED)[0], 400)
+        self.assertEqual(call("/api/status", headers=ED)[1]["version"][:2], "V1")
+
         # the job log's service identity reads the shared lists and nothing else
         def as_app(app_id, *roles):
             claims = [{"typ": "appid", "val": app_id}] + [{"typ": "roles", "val": r} for r in roles]
             return {"X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps({"claims": claims}).encode()).decode()}
         JOBLOG = as_app("joblog-app-id", "JobLog")
+        self.assertEqual(call("/api/me/theme", {"theme": "dark"}, JOBLOG)[0], 403)
         status, reg, _ = call("/api/register/customers", headers=JOBLOG)
         self.assertEqual(status, 200, reg)
         self.assertEqual([set(c) for c in reg], [{"id", "name", "active"}] * len(reg))
