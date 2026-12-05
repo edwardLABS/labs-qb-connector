@@ -17,7 +17,7 @@ STATIC = pathlib.Path(__file__).parent / "static"
 _sync_lock = threading.Lock()
 
 
-VERSION = "V1.01"   # Ed: every deploy raises this by 0.01
+VERSION = "V1.02"   # Ed: every deploy raises this by 0.01
 
 
 def status(user):
