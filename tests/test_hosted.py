@@ -207,6 +207,10 @@ class Hosted(unittest.TestCase):
             return {"X-MS-CLIENT-PRINCIPAL": base64.b64encode(json.dumps({"claims": claims}).encode()).decode()}
         JOBLOG = as_app("joblog-app-id", "JobLog")
         self.assertEqual(call("/api/me/theme", {"theme": "dark"}, JOBLOG)[0], 403)
+        # App Service may also send a principal name for an app token: it is still the job log app
+        JOBLOG_NAMED = {**JOBLOG, "X-MS-CLIENT-PRINCIPAL-NAME": "903507fe-aa55-4f7f-9b79-04f24bafd632"}
+        self.assertEqual(call("/api/register/requests?ids=1", headers=JOBLOG_NAMED)[0], 200)
+        self.assertEqual(call("/api/status", headers=JOBLOG_NAMED)[0], 403)
         status, reg, _ = call("/api/register/customers", headers=JOBLOG)
         self.assertEqual(status, 200, reg)
         self.assertEqual([set(c) for c in reg], [{"id", "name", "active"}] * len(reg))

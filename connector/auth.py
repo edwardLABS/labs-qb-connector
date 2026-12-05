@@ -53,11 +53,12 @@ def current_user(environ, typed_name=""):
     except (ValueError, AttributeError):
         raise QBError("Sign-in details could not be read.", code="signin", status=401)
     roles = {c.get("val") for c in claims if c.get("typ") in _ROLE_CLAIMS}
-    if name:
-        return User(name, roles & set(ALL_ROLES))
-    # An app signed in with its own Entra identity (client credentials) has no user name.
-    # Only apps given a service role are let in, and only as that service.
+    # An app signed in with its own Entra identity (client credentials). JobLog and Billing are
+    # Application-type roles, so only an app token can carry them. App Service may still fill in a
+    # principal name for such a token, so look at the roles, not at whether a name is present.
     app_id = next((c.get("val") for c in claims if c.get("typ") in ("appid", "azp") and c.get("val")), "")
     if app_id and roles & set(SERVICE_ROLES):
         return User(f"app:{app_id}", roles & set(SERVICE_ROLES), service=True)
+    if name:
+        return User(name, roles & set(ALL_ROLES))
     raise QBError("Sign in with your Microsoft 365 account.", code="signin", status=401)
